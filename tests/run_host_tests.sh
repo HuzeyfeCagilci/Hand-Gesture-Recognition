@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p build/host-tests
+flags=(-std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined
+       -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast
+       -DSTM32L476xx -DUSE_HAL_DRIVER -DUSE_NUCLEO_64
+       -I Core/Inc -I Drivers/STM32L4xx_HAL_Driver/Inc
+       -I Drivers/BSP/STM32L4xx_Nucleo
+       -I Drivers/CMSIS/Device/ST/STM32L4xx/Include -I Drivers/CMSIS/Include)
+"${CC:-gcc}" "${flags[@]}" Core/Src/audio_dsp.c tests/audio_dsp_test.c \
+    -lm -o build/host-tests/audio_dsp_test
+"${CC:-gcc}" "${flags[@]}" Core/Src/audio_dsp.c tests/mic_capture_test.c \
+    -lm -o build/host-tests/mic_capture_test
+"${CC:-gcc}" "${flags[@]}" tests/tone_playback_test.c \
+    -lm -o build/host-tests/tone_playback_test
+# LeakSanitizer cannot operate under the execution environment's ptrace.
+# AddressSanitizer and UndefinedBehaviorSanitizer remain enabled.
+ASAN_OPTIONS=detect_leaks=0 build/host-tests/audio_dsp_test
+ASAN_OPTIONS=detect_leaks=0 build/host-tests/mic_capture_test
+ASAN_OPTIONS=detect_leaks=0 build/host-tests/tone_playback_test
