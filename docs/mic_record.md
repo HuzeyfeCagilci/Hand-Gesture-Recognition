@@ -11,7 +11,8 @@ cmake --build --preset Debug
 
 | Karta yüklenen dosya | Hoparlör | USART2 |
 | --- | --- | --- |
-| `build/Debug/stm_1.elf`, Release veya WatchHand ELF | 15–18 kHz FMCW | `FMCW4816` başlıklı ses |
+| `build/Debug/stm_1.elf`, Release veya WatchHand ELF | 15–18 kHz FMCW | `FMCW15BP` · STM32 filtreli |
+| `build/WatchHandRaw/stm_1.elf` | 15–18 kHz FMCW | `FMCW4816` · ham ses |
 | `build/MicRecord/stm_1.elf` | Kapalı | `PCM48K16` başlıklı ses |
 | `build/MicRange/stm_1.elf` | Sabit 18 kHz | CSV ölçüm sonuçları |
 
@@ -32,7 +33,7 @@ kullanılır. Faz, saniye cinsinden t için `2π(15000t + 120000t²)` radyandır
 Mevcut sabit ton testindeki 3200 PCM tepe değeri korunur. Tarama sınırındaki
 faz sıçramasını yumuşatmak için her uçta 12 örneklik yarım kosinüs uygulanır.
 Bunlar karta özgü tercihlerdir. Fiziksel frekans, ses seviyesi ve mikrofon
-yanıtı ölçülmemiştir. Bu profil ham ses üretir ve toplar. Makaledeki yankı
+yanıtı ölçülmemiştir. Makaledeki yankı
 profili çıkarımı ve el pozu modeli bu adımın dışında kalır.
 
 ## Jupyter Notebook
@@ -57,14 +58,27 @@ karsilastir("Ortam", "Hareket")
 numaralandırılır. Aynı ad ikinci kez kullanılırsa önceki veri korunur.
 `kayitlar["Ortam"]` işaretli 16 bit NumPy dizisidir. Kayıtlar bellekte kalır.
 
-Notebook ve terminal varsayılan olarak 15–18 kHz Butterworth bant geçiren filtre
-kullanır. Python, kayıt bittikten sonra tüm örnekleri SciPy ile ileri ve geri
-süzer (`butter(4, ...)`, `sosfiltfilt`). Bu işlem faz kaymasını önler. Bant
-kenarlarında genlik yaklaşık 6 dB azalır. İlk ve son örneklerde geçici etkiler
-olabilir. Seri aktarım 48 kHz tam bant olarak devam eder. Filtre mevcut
-kayıtları değiştirmez.
+### STM32 üzerinde Butterworth filtresi
 
-Aynı kaydı ham ve filtreli karşılaştırmak için yeni bir ad seç.
+Debug, Release ve WatchHand profilleri 48 kHz mikrofon verisini 15–18 kHz
+bandında süzer. Her 10 ms’de 480 örnek DMA tamponundan alınıp seri aktarımdan
+önce işlenir. Dört ikinci dereceden bölüm (float32, DF2T) 32 bayt durum
+saklar. Durum paketler arasında korunur. Başlangıçta ve DMA kaybında sıfırlanır.
+Çıktı yuvarlanır ve 16 bit işaretli aralığa sınırlanır. Sağlama toplamı bu
+örneklerden hesaplanır. Seri aktarım hızı ve paket boyutu değişmez.
+
+Katsayılar `scipy.signal.butter(4, (15000, 18000), fs=48000, btype="bandpass", output="sos")`
+ile üretilmiştir. Kart tek yönde çalışır. Kesimlerde yaklaşık 3 dB zayıflama
+ve frekansa bağlı faz kayması beklenir. Yankı analizinde referansın fazını
+buna göre değerlendirmek gerekir.
+
+Python `FMCW15BP` paketlerini doğrudan kullanır. Ham paketlerde varsayılan
+olarak önceki çift yönlü Python filtresi çalışır (sıfır faz, kesimlerde yaklaşık
+6 dB zayıflama). Ham FMCW için `cmake --preset WatchHandRaw` ve
+`cmake --build --preset WatchHandRaw` komutlarıyla derleyip ilgili ELF’yi
+yükle. Filtreli kartta `filtre=False` ve `--raw` açıklayıcı bir uyarı verir.
+
+Ham profilde aynı kaydı Python filtresiyle karşılaştırmak için
 
 ```python
 ham = kayit_al(3, "Ham", filtre=False)
@@ -128,7 +142,7 @@ yalnızca `MicRange` profilinde korunur.
 
 Kart açılıştaki yaklaşık 90 ms'yi atlayıp sürekli yayın yapar. DMA bir sonraki
 480 örneği alırken önceki 480 örnek USART2 üzerinden gönderilir (2.000.000 baud,
-8N1). Her paket `FMCW4816\n` veya `PCM48K16\n` başlığı, 19.200 bayt mono PCM (işaretli 16 bit,
+8N1). Her paket `FMCW15BP\n`, `FMCW4816\n` veya `PCM48K16\n` başlığı, 19.200 bayt mono PCM (işaretli 16 bit,
 little-endian) ve PCM'in 4 baytlık Adler-32 sağlama toplamından (little-endian)
 oluşur. Süre en yakın örneğe yuvarlanır. Son paket doğrulandıktan sonra fazla
 örnekler atılır. 10 saniye için 48.000 Hz nominal hızla 480.000 örnek alınır. Mevcut PLL

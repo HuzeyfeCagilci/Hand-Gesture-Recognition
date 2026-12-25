@@ -1,6 +1,11 @@
 /* MicRecord and WatchHand: 48 kHz mono, 20 x 10 ms per packet. */
 #include "main.h"
 #include "audio_serial.h"
+#ifdef MIC_BANDPASS
+#include "mic_bandpass.h"
+#else
+#define MicBandpass_Reset() ((void)0)
+#endif
 #ifdef WATCHHAND_FMCW
 #include "watchhand_fmcw.h"
 extern SAI_HandleTypeDef hsai_BlockA2;
@@ -43,6 +48,7 @@ void AudioSerial_Start(void)
 {
     DMA_HandleTypeDef *dma = hsai_BlockA1.hdmarx;
     completed = consumed = blocks = audio_uart_failures = 0;
+    MicBandpass_Reset();
     warmup = 9; /* Discard 4320 frames for INMP441 startup (> 4096). */
     dma->Init.Mode = DMA_CIRCULAR;
     if (HAL_DMA_Init(dma) != HAL_OK) Error_Handler();
@@ -63,12 +69,14 @@ static int send_bytes(const void *data, uint16_t size)
 
 void AudioSerial_Task(void)
 {
-#ifdef WATCHHAND_FMCW
+#ifdef MIC_BANDPASS
+    static const char header[] = "FMCW15BP\n";
+#elif defined(WATCHHAND_FMCW)
     static const char header[] = "FMCW4816\n";
 #else
     static const char header[] = "PCM48K16\n";
 #endif
-    static uint16_t pcm[BLOCK_SAMPLES];
+    static int16_t pcm[BLOCK_SAMPLES];
     uint32_t ready = completed;
     if (ready == consumed) return;
 #ifdef WATCHHAND_FMCW
@@ -77,7 +85,10 @@ void AudioSerial_Task(void)
                                     SAI_FLAG_AFSDET | SAI_FLAG_LFSDET))
         HAL_SAI_ErrorCallback(&hsai_BlockA2);
 #endif
-    if (ready - consumed != 1) blocks = 0; /* Missed a DMA half. */
+    if (ready - consumed != 1) { /* Missed a DMA half. */
+        blocks = 0;
+        MicBandpass_Reset();
+    }
     consumed = ready;
     if (warmup) {
         --warmup;
@@ -88,12 +99,16 @@ void AudioSerial_Task(void)
      * STM32 sends the resulting two's-complement words little-endian. */
     const volatile uint32_t *half = rx[(ready - 1) & 1U];
     for (unsigned i = 0; i < BLOCK_SAMPLES; ++i)
-        pcm[i] = (uint16_t)(half[2 * i] >> 8);
+        pcm[i] = (int16_t)(half[2 * i] >> 8);
     if (completed != ready) { /* DMA began overwriting this half. */
+        MicBandpass_Reset();
         blocks = 0;
         return;
     }
 
+#ifdef MIC_BANDPASS
+    MicBandpass_Process(pcm, BLOCK_SAMPLES);
+#endif
     /* UART takes ~4.8 ms per block while DMA fills the other half. */
     if (!blocks) {
         if (!send_bytes(header, sizeof(header) - 1)) return;

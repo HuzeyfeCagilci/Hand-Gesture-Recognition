@@ -8,14 +8,19 @@ RATE = 48_000
 SECONDS = 10
 HEADER = b"PCM48K16\n"
 FMCW_HEADER = b"FMCW4816\n"
-PROFILES = {HEADER: "MicRecord · hoparlör kapalı", FMCW_HEADER: "WatchHand · 15–18 kHz FMCW"}
+FILTERED_HEADER = b"FMCW15BP\n"
+PROFILES = {
+    HEADER: "MicRecord · hoparlör kapalı",
+    FMCW_HEADER: "WatchHand · ham FMCW",
+    FILTERED_HEADER: "WatchHand · 15–18 kHz Butterworth (STM32)",
+}
 CHIRP_SAMPLES = 600
 PCM_BYTES = 9600 * 2
 PACKET_BYTES = len(HEADER) + PCM_BYTES + 4
 
 
 class ProfileError(OSError):
-    """Kart ses paketleri yerine test sonuçlarını gönderiyor."""
+    """Kart profili istenen kayıtla uyuşmuyor."""
 
 
 def _sample_count(seconds):
@@ -24,7 +29,8 @@ def _sample_count(seconds):
     return round(seconds * RATE)
 
 
-def receive(port, seconds=SECONDS):
+def receive(port, seconds=SECONDS, *, filter_audio=None):
+    """None ile paketi olduğu gibi al. True filtreli, False ham ses ister."""
     target = 2 * _sample_count(seconds)  # 16 bit mono
 
     data = bytearray()
@@ -77,6 +83,8 @@ def receive(port, seconds=SECONDS):
         if active_header != header:
             if audio:
                 raise OSError("Kayıt sırasında kart profili değişti. Kaydı tekrarla.")
+            if filter_audio is False and header == FILTERED_HEADER:
+                raise ProfileError("STM32 sesi zaten filtreliyor. Ham FMCW için WatchHandRaw profilini yükle.")
             active_header = header
             print(PROFILES[header])
         # Son paketi de doğruladıktan sonra yalnızca istediğimiz örnekleri al.
@@ -86,6 +94,10 @@ def receive(port, seconds=SECONDS):
         print(f"\rKayıt  {elapsed:g} / {seconds:g} s", end="", flush=True)
         if len(audio) == target:
             print()
+            if filter_audio and active_header != FILTERED_HEADER:
+                import numpy as np
+                print("15–18 kHz Butterworth (Python)")
+                return butterworth(np.frombuffer(audio, dtype="<i2")).tobytes()
             return audio
     raise TimeoutError(f"\n{seconds:g} saniyelik kayıt tamamlanamadı. "
                        "Seri portu ve karttaki kayıt profilini kontrol et.")
@@ -101,6 +113,71 @@ def fmcw_reference():
     edge = np.minimum(n, CHIRP_SAMPLES - 1 - n)
     gain = 0.5 - 0.5 * np.cos(np.pi * np.minimum(edge / 12, 1))
     return np.rint(3200 * gain * np.sin(phase)).astype("<i2")
+
+
+def echo_profile(samples):
+    """15–18 kHz kayıttan (gecikme, tarama) düzeninde P ve Δ|P| üret."""
+    import numpy as np
+    from scipy.signal import correlate
+
+    rx = np.asarray(samples, dtype=float)
+    tx = fmcw_reference().astype(float)
+    length = len(tx)
+    if rx.ndim != 1 or rx.size < 3 * length or not np.isfinite(rx).all():
+        raise ValueError("En az 37,5 ms uzunluğunda geçerli bir mono kayıt gerekli.")
+    if np.ptp(rx) == 0:
+        raise ValueError("Sabit sinyalde tarama başlangıcı bulunamadı.")
+
+    # Tam örtüşen konumları tut. Ölçek bütün taramalarda aynı kalır.
+    corr = correlate(rx, tx, mode="valid", method="fft") / np.dot(tx, tx)
+    # İlk 16 taramadaki kararlı tepeyi doğrudan yol varsay. Hareketi
+    # silmemek için her taramayı bağımsız olarak yeniden hizalama.
+    count = min(16, corr.size // length)
+    sync = corr[:count * length].reshape(count, length)
+    start = np.argmax(np.median(np.abs(sync), axis=0))
+    lags = 60
+    starts = np.arange(start, corr.size - lags + 1, length)
+    original = corr[starts + np.arange(lags)[:, None]]
+    differential = np.diff(np.abs(original), axis=1)
+    return original, differential
+
+
+def echo_window(original, differential, start=0):
+    """96 fark ve bunlara karşılık gelen güncel taramalar. Normalizasyon yok."""
+    import numpy as np
+
+    if start < 0 or start + 96 > differential.shape[1]:
+        raise ValueError("Seçilen başlangıçtan sonra 96 fark karesi gerekli.")
+    return np.stack((original[:, start + 1:start + 97], differential[:, start:start + 96]))
+
+
+def plot_echo(original, differential, title=""):
+    """İlk hizalanmış taramayı t=0 kabul et. Farkı güncel taramada göster."""
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    dt = CHIRP_SAMPLES / RATE
+    end = (original.shape[1] - 0.5) * dt
+    fig, axes = plt.subplots(2, 1, figsize=(12, 6), sharex=True, layout="constrained")
+    if title:
+        fig.suptitle(title)
+    peak = max(float(np.max(np.abs(original))), 1e-15)
+    # Sayısal yuvarlama hatasını hareket gibi gösterme.
+    limit = max(float(np.percentile(np.abs(differential), 99.5)),
+                float(np.max(np.abs(differential))) * 0.05, peak * 1e-9)
+    for ax, matrix, name, cmap, low, high, left in [
+        (axes[0], np.abs(original), "Yankı profili  |P|", "inferno", 0, peak, -dt / 2),
+        (axes[1], differential, "Diferansiyel yankı profili  Δ|P|", "RdBu_r", -limit, limit, dt / 2),
+    ]:
+        im = ax.imshow(matrix, origin="lower", aspect="auto", interpolation="nearest",
+                       extent=(left, end, -0.5, matrix.shape[0] - 0.5),
+                       cmap=cmap, vmin=low, vmax=high)
+        ax.set_title(name, loc="left")
+        ax.set_ylabel("Bağıl gecikme (örnek)")
+        fig.colorbar(im, ax=ax)
+    axes[1].set_xlabel("İlk hizalanmış taramadan itibaren süre (s)")
+    axes[1].set_xlim(-dt / 2, end)
+    plt.show()
 
 
 def plot_fmcw():
@@ -193,30 +270,27 @@ def butterworth(samples):
     return np.clip(np.rint(filtered), -32768, 32767).astype("<i2")
 
 
-def capture(port_name, seconds=SECONDS):
-    """Portu yalnızca kayıt süresince aç ve ham PCM verisini döndür."""
+def capture(port_name, seconds=SECONDS, *, filter_audio=None):
+    """Portu yalnızca kayıt süresince aç ve PCM verisini döndür."""
     import serial
 
     _sample_count(seconds)  # Geçersiz süre için seri portu açma.
     with serial.Serial(port_name, 2_000_000, timeout=0.1) as port:
-        return receive(port, seconds)
+        return receive(port, seconds, filter_audio=filter_audio)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", nargs="?", default="/dev/ttyACM0")
     parser.add_argument("--seconds", type=float, default=SECONDS, help="Kayıt süresi (s)")
-    parser.add_argument("--raw", action="store_true", help="15–18 kHz Butterworth filtresini kapat")
+    parser.add_argument("--raw", action="store_true", help="Ham kayıt iste (FMCW için WatchHandRaw gerekir)")
     parser.add_argument("--preview-fmcw", action="store_true", help="Kart olmadan FMCW referansını çiz")
     args = parser.parse_args()
     if args.preview_fmcw:
         plot_fmcw()
         return
     try:
-        pcm = capture(args.port, args.seconds)
-        if not args.raw:
-            import numpy as np
-            pcm = butterworth(np.frombuffer(pcm, dtype="<i2"))
+        pcm = capture(args.port, args.seconds, filter_audio=not args.raw)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     plot_audio(pcm)

@@ -10,7 +10,8 @@
             "cacheVariables": {
                 "MIC_RANGE_TEST": "OFF",
                 "MIC_RECORD": "ON",
-                "WATCHHAND_FMCW": "ON"
+                "WATCHHAND_FMCW": "ON",
+                "WATCHHAND_RAW": "OFF"
             }
         },
         {
@@ -32,6 +33,13 @@
             "inherits": "Debug",
             "cacheVariables": {
                 "WATCHHAND_FMCW": "OFF"
+            }
+        },
+        {
+            "name": "WatchHandRaw",
+            "inherits": "WatchHand",
+            "cacheVariables": {
+                "WATCHHAND_RAW": "ON"
             }
         },
         {
@@ -64,6 +72,10 @@
         {
             "name": "MicRecord",
             "configurePreset": "MicRecord"
+        },
+        {
+            "name": "WatchHandRaw",
+            "configurePreset": "WatchHandRaw"
         },
         {
             "name": "WatchHand",

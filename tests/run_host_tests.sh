@@ -34,3 +34,13 @@ ASAN_OPTIONS=detect_leaks=0 build/host-tests/mic_record_test | python3 tests/rec
 "${CC:-gcc}" "${flags[@]}" -DMIC_RECORD -DWATCHHAND_FMCW Core/Src/mic_record.c \
     tests/watchhand_test.c -lm -o build/host-tests/watchhand_test
 ASAN_OPTIONS=detect_leaks=0 build/host-tests/watchhand_test | python3 tests/watchhand_test.py
+"${CC:-gcc}" "${flags[@]}" -DMIC_RECORD -DWATCHHAND_FMCW -DMIC_BANDPASS \
+    Core/Src/mic_record.c Core/Src/mic_bandpass.c tests/watchhand_test.c \
+    -lm -o build/host-tests/stm32_filter_test
+# The reference needs SciPy from the notebook environment.
+python_ref=python3
+if [[ -x .venv/bin/python ]]; then python_ref=.venv/bin/python
+elif [[ -x build/record-venv/bin/python ]]; then python_ref=build/record-venv/bin/python
+fi
+ASAN_OPTIONS=detect_leaks=0 build/host-tests/stm32_filter_test | "$python_ref" tests/stm32_filter_test.py
+"$python_ref" tests/echo_profile_test.py
