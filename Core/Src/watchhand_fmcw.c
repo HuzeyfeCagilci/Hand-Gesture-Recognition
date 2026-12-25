@@ -3,13 +3,18 @@
 #include <math.h>
 
 #define SAMPLE_RATE 48000U
-#define CHIRP_FRAMES 600U
+#define CHIRP_FRAMES WATCHHAND_SAMPLES
 #define START_HZ 15000U
 #define STOP_HZ 18000U
 #define EDGE_FRAMES 12U
 #define PCM_PEAK 3200
 
 static int16_t chirp[2 * CHIRP_FRAMES];
+
+void WatchHand_CopyReference(int16_t *mono)
+{
+    for (unsigned i = 0; i < CHIRP_FRAMES; ++i) mono[i] = chirp[2 * i];
+}
 
 HAL_StatusTypeDef WatchHand_Start(SAI_HandleTypeDef *tx)
 {

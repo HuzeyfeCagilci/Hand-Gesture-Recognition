@@ -2,7 +2,9 @@
 
 ## WatchHand ile FMCW yayını
 
-**Debug** ve **Release** varsayılan olarak FMCW yayını ve eşzamanlı mikrofon kaydı yapar. **WatchHand** aynı ayarları ayrı bir dizinde derler.
+**Debug** ve **Release** varsayılan olarak 15–18 kHz FMCW yayını yapar ve
+[model girdisi](#echotensor-ile-model-girdisi) gönderir. Filtreli ses kaydı
+için aşağıdaki iki komutta da `Debug` yerine `WatchHand` seç.
 
 ```bash
 cmake --preset Debug
@@ -11,13 +13,14 @@ cmake --build --preset Debug
 
 | Karta yüklenen dosya | Hoparlör | USART2 |
 | --- | --- | --- |
-| `build/Debug/stm_1.elf`, Release veya WatchHand ELF | 15–18 kHz FMCW | `FMCW15BP` · STM32 filtreli |
+| `build/Debug/stm_1.elf`, Release veya EchoTensor ELF | 15–18 kHz FMCW | `ECHO2F32` · 2 × 60 × 160 tensör |
+| `build/WatchHand/stm_1.elf` | 15–18 kHz FMCW | `FMCW15BP` · STM32 filtreli |
 | `build/WatchHandRaw/stm_1.elf` | 15–18 kHz FMCW | `FMCW4816` · ham ses |
 | `build/MicRecord/stm_1.elf` | Kapalı | `PCM48K16` başlıklı ses |
 | `build/MicRange/stm_1.elf` | Sabit 18 kHz | CSV ölçüm sonuçları |
 
 Derlemek karttaki yazılımı değiştirmez. Python karttan CSV alırsa ham sesi
-geri oluşturamaz. FMCW için örneğin `build/Debug/stm_1.elf` dosyasını yüklemek gerekir.
+geri oluşturamaz. Filtreli ses kaydı için `build/WatchHand/stm_1.elf` dosyasını yüklemek gerekir.
 Notebook'un ilk hücresini yeniden çalıştırarak güncel Python modülünü yükle.
 
 MAX98357A bağlantıları LRC = PB12, BCLK = PB13 ve DIN = PB15.
@@ -60,7 +63,7 @@ numaralandırılır. Aynı ad ikinci kez kullanılırsa önceki veri korunur.
 
 ### STM32 üzerinde Butterworth filtresi
 
-Debug, Release ve WatchHand profilleri 48 kHz mikrofon verisini 15–18 kHz
+Debug, Release, EchoTensor ve WatchHand profilleri 48 kHz mikrofon verisini 15–18 kHz
 bandında süzer. Her 10 ms’de 480 örnek DMA tamponundan alınıp seri aktarımdan
 önce işlenir. Dört ikinci dereceden bölüm (float32, DF2T) 32 bayt durum
 saklar. Durum paketler arasında korunur. Başlangıçta ve DMA kaybında sıfırlanır.
@@ -148,3 +151,30 @@ oluşur. Süre en yakın örneğe yuvarlanır. Son paket doğrulandıktan sonra 
 örnekler atılır. 10 saniye için 48.000 Hz nominal hızla 480.000 örnek alınır. Mevcut PLL
 ayarına göre hesaplanan hız yaklaşık 47.991 Hz, fiziksel süre yaklaşık 10,002 s'dir.
 Gerçek hız için WS pini ölçülmelidir.
+
+## EchoTensor ile model girdisi
+
+```bash
+cmake --preset EchoTensor
+cmake --build --preset EchoTensor
+```
+
+Karta `build/Debug/stm_1.elf`, `build/Release/stm_1.elf` veya
+`build/EchoTensor/stm_1.elf` yükle. [Model girdisi notebook’u](../tools/echo_tensor.ipynb) ayrı çalışır.
+İlk açılışta mikrofon ısınması, 16 taramanın medyan korelasyonu ile hizalama
+ve bir pencerenin dolması için yaklaşık 3,6 saniye gerekir. Kalibrasyonda
+her DMA çağrısında beş aday gecikme hesaplanır. Bu sırada düzeneği sabit tut.
+Saat kayması sürekli düzeltilmez. DMA kaybında kalibrasyon yeniden başlar.
+
+- `Echo_Process` 480 örnek alır. Dönüşü 159 olduğunda `Echo_Input()->input`
+  bir sonraki işleme çağrısına kadar tamamlanmış, bitişik float32[2][60][160]
+  girdisidir. 0. kanal referans enerjisine bölünmüş işaretli korelasyondur.
+  1. kanal güncel büyüklük eksi önceki büyüklüktür. İlk fark için de önceki
+  tarama tutulur. Pencereler örtüşmez ve 2 saniyede bir tamamlanır.
+- Her seri paket `ECHO2F32\n` başlığı, 76.800 bayt veri ve 4 bayt little-endian
+  Adler-32 (yalnızca veri) içerir. UART 2.000.000 baud 8N1 kullanır.
+  UART'ta her taramada bir sütun gönderilir. Tel sırası [160, 2, 60] ve veri
+  türü little-endian float32'dir. Python doğrulamadan sonra [2, 60, 160] döndürür.
+- `X = record.capture_tensor(PORT)[None, ...]` ile NCHW girdi alınır.
+  Eğitimle belirlenen normalizasyon ve model çıkarımı bu aşamada yoktur.
+  Cihazda çıkarım eklenirse süre ve bellek bütçesi yeniden ölçülmelidir.

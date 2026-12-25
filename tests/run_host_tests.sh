@@ -44,3 +44,7 @@ elif [[ -x build/record-venv/bin/python ]]; then python_ref=build/record-venv/bi
 fi
 ASAN_OPTIONS=detect_leaks=0 build/host-tests/stm32_filter_test | "$python_ref" tests/stm32_filter_test.py
 "$python_ref" tests/echo_profile_test.py
+"${CC:-gcc}" "${flags[@]}" -DMIC_RECORD -DWATCHHAND_FMCW -DMIC_BANDPASS -DECHO_TENSOR \
+    Core/Src/mic_record.c Core/Src/mic_bandpass.c Core/Src/echo_tensor.c \
+    tests/watchhand_test.c -lm -o build/host-tests/echo_tensor_test
+ASAN_OPTIONS=detect_leaks=0 build/host-tests/echo_tensor_test | "$python_ref" tests/echo_tensor_test.py

@@ -1,6 +1,7 @@
 /* Digital loopback through the production TX, RX and UART paths. */
 #include "main.h"
 #include "audio_serial.h"
+#include "echo_tensor.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -73,13 +74,26 @@ int main(void)
     AudioSerial_Start();
     assert(tx_data && rx_data && WatchHand_Start(tx) == HAL_BUSY);
 
-    /* 9 startup halves plus 40 halves = two PCM packets. */
-    for (unsigned i = 0; i < 49; ++i) {
+#ifdef ECHO_TENSOR
+    const unsigned target = 2 * (9 + sizeof(EchoTensor) + 4);
+    const unsigned halves = 160 + (2 * ECHO_FRAMES * 600) / ECHO_BLOCK;
+#else
+    const unsigned target = 2 * (9 + 19200 + 4);
+    const unsigned halves = 49;
+#endif
+    for (unsigned i = 0; i < halves; ++i) {
         uint32_t *p = rx_data + (i % 2) * 960;
         for (unsigned j = 0; j < 480; ++j) {
             unsigned index = 2 * ((i * 480 + j) % 600);
             int16_t value = tx_data[index];
             assert(tx_data[index + 1] == value && abs(value) <= 3200);
+#ifdef ECHO_TENSOR
+            /* Add a moving secondary path after calibration. */
+            if (i >= 160) {
+                unsigned delay = 20 + (i / 8) % 20;
+                value += tx_data[(index + 1200 - 2 * delay) % 1200] / 2;
+            }
+#endif
             p[2*j] = (uint32_t)(uint16_t)value << 8;
             p[2*j+1] = 0;
         }
@@ -87,6 +101,7 @@ int main(void)
         else HAL_SAI_RxHalfCpltCallback(&hsai_BlockA1);
         AudioSerial_Task();
         if (i < 9) assert(sent == 0);
+        if (sent == target) break;
     }
-    assert(sent == 2 * (9 + 19200 + 4));
+    assert(sent == target);
 }

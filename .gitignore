@@ -7,3 +7,5 @@ mx.scratch
 
 # Python analysis tool caches
 __pycache__/
+
+tmp

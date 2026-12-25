@@ -11,7 +11,8 @@
                 "MIC_RANGE_TEST": "OFF",
                 "MIC_RECORD": "ON",
                 "WATCHHAND_FMCW": "ON",
-                "WATCHHAND_RAW": "OFF"
+                "WATCHHAND_RAW": "OFF",
+                "ECHO_TENSOR": "ON"
             }
         },
         {
@@ -32,8 +33,13 @@
             "name": "MicRecord",
             "inherits": "Debug",
             "cacheVariables": {
-                "WATCHHAND_FMCW": "OFF"
+                "WATCHHAND_FMCW": "OFF",
+                "ECHO_TENSOR": "OFF"
             }
+        },
+        {
+            "name": "EchoTensor",
+            "inherits": "Release"
         },
         {
             "name": "WatchHandRaw",
@@ -44,7 +50,8 @@
         },
         {
             "name": "WatchHand",
-            "inherits": "Debug"
+            "inherits": "Debug",
+            "cacheVariables": { "ECHO_TENSOR": "OFF" }
         },
         {
             "name": "MicRange",
@@ -52,7 +59,8 @@
             "cacheVariables": {
                 "MIC_RANGE_TEST": "ON",
                 "MIC_RECORD": "OFF",
-                "WATCHHAND_FMCW": "OFF"
+                "WATCHHAND_FMCW": "OFF",
+                "ECHO_TENSOR": "OFF"
             }
         }
     ],
@@ -72,6 +80,10 @@
         {
             "name": "MicRecord",
             "configurePreset": "MicRecord"
+        },
+        {
+            "name": "EchoTensor",
+            "configurePreset": "EchoTensor"
         },
         {
             "name": "WatchHandRaw",

@@ -50,6 +50,8 @@ def receive(port, seconds=SECONDS, *, filter_audio=None):
             break
 
         data.extend(port.read(4096))
+        if active_header is None and TENSOR_HEADER in data:
+            raise ProfileError("Kart EchoTensor gönderiyor. record.capture_tensor(PORT) kullan.")
         # Eski CSV satırları veya PCM içindeki benzer baytlar geçerli paketi engellemesin.
         if active_header is None and not csv_seen:
             csv_seen = b"range_step,target_hz," in data or b"24,18000," in data
@@ -103,6 +105,83 @@ def receive(port, seconds=SECONDS, *, filter_audio=None):
                        "Seri portu ve karttaki kayıt profilini kontrol et.")
 
 
+TENSOR_HEADER = b"ECHO2F32\n"
+TENSOR_SHAPE = (2, 60, 160)
+
+
+def tensor_windows(port, timeout=6):
+    """Ardışık pencereler üret. Eski 96 sütunluk paketlerin artan kısmını koru."""
+    import numpy as np
+
+    channels, lags, frames = TENSOR_SHAPE
+    header = len(TENSOR_HEADER)
+    stride = channels * lags * 4
+    size = header + stride * frames + 4
+    legacy_size = header + stride * 96 + 4
+    data = bytearray()
+    pending = bytearray()
+    legacy = False
+    while True:
+        deadline = time.monotonic() + timeout
+        received = errors = 0
+        while len(pending) < frames * stride:
+            if time.monotonic() >= deadline:
+                if not received:
+                    raise TimeoutError("Seri porttan hiç veri gelmedi. Kartı ve seçili portu kontrol et.")
+                raise TimeoutError(f"{received} bayt okundu, {errors} bozuk paket. "
+                                   "Geçerli pencere tamamlanamadı. Derleme profilini kontrol et.")
+            chunk = port.read(min(4096, size - len(data)))
+            received += len(chunk)
+            data.extend(chunk)
+            start = data.find(TENSOR_HEADER)
+            if start < 0:
+                if any(h in data for h in PROFILES) or b"24,18000," in data:
+                    raise ProfileError("Model girdisi için Debug, Release veya EchoTensor profilini karta yükle.")
+                if len(data) >= header:
+                    pending.clear()
+                    del data[:1 - header]
+                continue
+            if start:
+                pending.clear()
+                del data[:start]
+            # Önceki yazılım aynı başlığı kullanır. Sonraki başlığı ve sağlama
+            # toplamını birlikte denetle. Önceden okunan baytları kaybetme.
+            packet_size = size
+            if frames > 96 and data.startswith(TENSOR_HEADER, legacy_size):
+                packet_size = legacy_size
+            elif legacy and len(data) >= legacy_size:
+                packet_size = legacy_size
+            if len(data) < packet_size:
+                continue
+            payload = data[header:packet_size - 4]
+            if zlib.adler32(payload) != int.from_bytes(data[packet_size - 4:packet_size], "little"):
+                errors += 1
+                pending.clear()
+                legacy = False
+                del data[:header]
+                continue
+            if packet_size == legacy_size and frames > 96 and not legacy:
+                print(f"Kart 96 tarama gönderiyor. Python {frames} taramalık pencereler oluşturuyor.")
+                legacy = True
+            pending.extend(payload)
+            del data[:packet_size]
+        values = np.frombuffer(pending[:frames * stride], dtype="<f4")
+        del pending[:frames * stride]
+        yield values.reshape(frames, channels, lags).transpose(1, 2, 0).copy()
+
+
+def receive_tensor(port, timeout=6):
+    """Tek bir bitişik float32 penceresi al (kanal, gecikme, zaman)."""
+    return next(tensor_windows(port, timeout))
+
+
+def capture_tensor(port_name):
+    import serial
+
+    with serial.Serial(port_name, 2_000_000, timeout=0.1) as port:
+        return receive_tensor(port)
+
+
 def fmcw_reference():
     """WatchHand vericisinin 600 örneklik tek taramasını üret (16 bit PCM)."""
     import numpy as np
@@ -142,13 +221,13 @@ def echo_profile(samples):
     return original, differential
 
 
-def echo_window(original, differential, start=0):
-    """96 fark ve bunlara karşılık gelen güncel taramalar. Normalizasyon yok."""
+def echo_window(original, differential, start=0, *, frames=96):
+    """Seçilen sayıda fark ve bunlara karşılık gelen güncel taramalar. Normalizasyon yok."""
     import numpy as np
 
-    if start < 0 or start + 96 > differential.shape[1]:
-        raise ValueError("Seçilen başlangıçtan sonra 96 fark karesi gerekli.")
-    return np.stack((original[:, start + 1:start + 97], differential[:, start:start + 96]))
+    if frames < 1 or start < 0 or start + frames > differential.shape[1]:
+        raise ValueError(f"Seçilen başlangıçtan sonra {frames} fark karesi gerekli.")
+    return np.stack((original[:, start + 1:start + 1 + frames], differential[:, start:start + frames]))
 
 
 def plot_echo(original, differential, title=""):
@@ -157,6 +236,8 @@ def plot_echo(original, differential, title=""):
     import numpy as np
 
     dt = CHIRP_SAMPLES / RATE
+    # A tensor includes the difference against the preceding window at t=0.
+    first_diff = (original.shape[1] - differential.shape[1] - 0.5) * dt
     end = (original.shape[1] - 0.5) * dt
     fig, axes = plt.subplots(2, 1, figsize=(12, 6), sharex=True, layout="constrained")
     if title:
@@ -167,7 +248,7 @@ def plot_echo(original, differential, title=""):
                 float(np.max(np.abs(differential))) * 0.05, peak * 1e-9)
     for ax, matrix, name, cmap, low, high, left in [
         (axes[0], np.abs(original), "Yankı profili  |P|", "inferno", 0, peak, -dt / 2),
-        (axes[1], differential, "Diferansiyel yankı profili  Δ|P|", "RdBu_r", -limit, limit, dt / 2),
+        (axes[1], differential, "Diferansiyel yankı profili  Δ|P|", "RdBu_r", -limit, limit, first_diff),
     ]:
         im = ax.imshow(matrix, origin="lower", aspect="auto", interpolation="nearest",
                        extent=(left, end, -0.5, matrix.shape[0] - 0.5),

@@ -12,7 +12,13 @@ extern SAI_HandleTypeDef hsai_BlockA2;
 #endif
 
 #define BLOCK_SAMPLES 480U
+#ifdef ECHO_TENSOR
+#include "echo_tensor.h"
+_Static_assert(BLOCK_SAMPLES == ECHO_BLOCK, "DMA size mismatch");
+#define PACKET_BLOCKS ECHO_FRAMES
+#else
 #define PACKET_BLOCKS 20U
+#endif
 
 extern SAI_HandleTypeDef hsai_BlockA1;
 extern UART_HandleTypeDef huart2;
@@ -55,6 +61,9 @@ void AudioSerial_Start(void)
 #ifdef WATCHHAND_FMCW
     if (WatchHand_Start(&hsai_BlockA2) != HAL_OK) Error_Handler();
 #endif
+#ifdef ECHO_TENSOR
+    Echo_Reset();
+#endif
     if (HAL_SAI_Receive_DMA(&hsai_BlockA1, (uint8_t *)rx, 4 * BLOCK_SAMPLES) != HAL_OK)
         HAL_SAI_ErrorCallback(&hsai_BlockA1);
 }
@@ -69,7 +78,9 @@ static int send_bytes(const void *data, uint16_t size)
 
 void AudioSerial_Task(void)
 {
-#ifdef MIC_BANDPASS
+#ifdef ECHO_TENSOR
+    static const char header[] = "ECHO2F32\n";
+#elif defined(MIC_BANDPASS)
     static const char header[] = "FMCW15BP\n";
 #elif defined(WATCHHAND_FMCW)
     static const char header[] = "FMCW4816\n";
@@ -88,6 +99,9 @@ void AudioSerial_Task(void)
     if (ready - consumed != 1) { /* Missed a DMA half. */
         blocks = 0;
         MicBandpass_Reset();
+#ifdef ECHO_TENSOR
+        Echo_Reset();
+#endif
     }
     consumed = ready;
     if (warmup) {
@@ -102,6 +116,9 @@ void AudioSerial_Task(void)
         pcm[i] = (int16_t)(half[2 * i] >> 8);
     if (completed != ready) { /* DMA began overwriting this half. */
         MicBandpass_Reset();
+#ifdef ECHO_TENSOR
+        Echo_Reset();
+#endif
         blocks = 0;
         return;
     }
@@ -109,16 +126,29 @@ void AudioSerial_Task(void)
 #ifdef MIC_BANDPASS
     MicBandpass_Process(pcm, BLOCK_SAMPLES);
 #endif
-    /* UART takes ~4.8 ms per block while DMA fills the other half. */
+#ifdef ECHO_TENSOR
+    int frame = Echo_Process(pcm);
+    /* After a TX error wait for the next full window. */
+    if (frame < 0 || (unsigned)frame != blocks) return;
+    const EchoTensor *model = Echo_Input();
+    static float payload[2][ECHO_LAGS];
+    for (unsigned c = 0; c < 2; ++c)
+        for (unsigned lag = 0; lag < ECHO_LAGS; ++lag)
+            payload[c][lag] = model->input[c][lag][frame];
+    const uint8_t *bytes = (const uint8_t *)payload;
+    const uint16_t size = sizeof(payload);
+#else
+    const uint8_t *bytes = (const uint8_t *)pcm;
+    const uint16_t size = sizeof(pcm);
+#endif
     if (!blocks) {
         if (!send_bytes(header, sizeof(header) - 1)) return;
         sum1 = 1;
         sum2 = 0;
     }
-    if (!send_bytes(pcm, sizeof(pcm))) return;
-    /* Adler-32 over PCM only, matching Python's zlib.adler32. */
-    const uint8_t *bytes = (const uint8_t *)pcm;
-    for (unsigned i = 0; i < sizeof(pcm); ++i) {
+    if (!send_bytes(bytes, size)) return;
+    /* Adler-32 over payload only, matching Python's zlib.adler32. */
+    for (unsigned i = 0; i < size; ++i) {
         sum1 += bytes[i];
         sum2 += sum1;
     }
