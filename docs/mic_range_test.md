@@ -1,8 +1,9 @@
 # Mikrofonun frekans ölçüm aralığını deneme
 
-Bu sürümün **varsayılan davranışı yalnızca frekans tarama testidir**.
-`Debug`, `Release` ve `MicRange` presetlerinin hepsi sabit seviyeli saf sinüsler
-çalar ve mikrofonu 48 kHz örneklemeyle ölçer. Marşın kaynak dosyası saklanmıştır,
+Sabit 18 kHz testi için **MicRange** profilini seç. **Debug** ve **Release**
+varsayılan olarak [FMCW yayını ve ses kaydı](mic_record.md) yapar.
+`MicRange` 18 kHz saf sinüs çalar ve
+mikrofonu 48 kHz örneklemeyle ölçer. Marşın kaynak dosyası saklanmıştır,
 ancak bu derlemelere bağlanmaz ve çalınmaz. Normal seri yayın ve FFT kaynakları
 korunur; test CSV yayını ayrı dosyadan gelir. `main.c` mikrofonu 48 kHz'e alır;
 `mic.c` saat kontrolünü ve snapshot kopyalama zaman sınırını buna göre seçer.
@@ -13,15 +14,11 @@ test için gerekli değildir.
 
 ```bash
 export PATH="/home/cagilci/.local/share/stm32cube/bundles/gnu-tools-for-stm32/14.3.1+st.2/bin:$PATH"
-cmake --preset Debug
-cmake --build --preset Debug
+cmake --preset MicRange
+cmake --build --preset MicRange
 ```
 
-Test dosyası: `build/Debug/stm_1.elf`. `Release` ve ayrı `MicRange` build dizinleri
-de aynı frekans testini üretir. Preset ile yeniden configure etmek, daha önce
-önbellekte kalan marş seçimini de test ayarıyla günceller. Test programının
-karta ayrıca yüklenmesi gerekir; derlemek karttaki programı değiştirmez.
-Bu çalışma kapsamında otomatik yükleme yapılmadı.
+Testi çalıştırmak için karta `build/MicRange/stm_1.elf` dosyasını yükle.
 
 ## Kartta ölçüm
 
@@ -31,23 +28,20 @@ Bu çalışma kapsamında otomatik yükleme yapılmadı.
 2. Hoparlör ve mikrofonu sabit konumda, örneğin 10 cm aralıklı ve birbirine
    dönük tut. Mesafeyi, amfi beslemesini/kazancını ve ortamı sonuçla birlikte
    kaydet. Ölçüm boyunca konumu değiştirme.
-3. USART2/ST-Link seri portunu **115200, 8N1** ile aç. Terminalde ham CSV dosyası
+3. USART2/ST-Link seri portunu **2000000, 8N1** ile aç. Terminalde ham CSV dosyası
    kaydını başlat; ardından test programı çalışırken resetle. İlk satır başlıktır.
-4. Bir tur **78 saniye** sürer: 3 saniye sessiz ortam kaydı, ardından 25 frekansın
-   her biri 3 saniye. Sürekli tekrar eder. En az bir tam tur ve sonraki turun
-   sessizlik kısmını kaydet. Kaydı `mic_range.csv` olarak sakla.
+4. Hoparlör sürekli 18 kHz çalar. İlk 300 ms yerleşme süresidir; sonrasında CSV'de
+   ölçülen frekans sonuçları kararlı olarak işaretlenir. Kaydı `mic_range.csv` olarak sakla.
 5. Özetle:
 
    ```bash
    python3 tools/mic_range_summary.py mic_range.csv > mic_range_summary.csv
    ```
 
-Test noktaları (Hz): 20, 30, 40, 50, 75, 100, 150, 200, 300, 500, 750,
-1000, 1500, 2000, 3000, 4000, 5000, 6000, 7500, 10000, 12000, 14000,
-16000, 18000, 20000. Step 0 sessizliktir. Çıkış iki kanala aynı saf sinüsü
-verir; PCM tepe değeri 3200/32768, frekanstan bağımsızdır. Aynı PCM seviyesi
-aynı akustik ses basıncı anlamına gelmez. DMA bir kez başlar; ton sınırlarında
-5 ms rampalar vardır. Marştaki harmonikler ve vurgu zarfı kullanılmaz.
+Test hedefi **18 kHz**. Çıkış iki kanala aynı saf sinüsü verir; PCM tepe değeri
+3200/32768'dir. Aynı PCM seviyesi aynı akustik ses basıncı anlamına gelmez.
+DMA bir kez başlar ve ton fazı kesintisiz ilerler. Marştaki harmonikler ve vurgu
+zarfı kullanılmaz.
 
 ## CSV ve değerlendirme
 
@@ -57,8 +51,8 @@ Her 100 ms'de `range_step,target_hz,measured_hz,rms_ppm,status,settled,tone_stat
 negatif: mikrofon hatası. `tone_state=1`: oynatma etkin. `rms_ppm`, mikrofon
 verisinin DC çıkarılmış RMS değerinin 1.000.000 katıdır; dB SPL değildir.
 
-Hedef ve tonun konumu oynatılmış DMA çerçevelerinden alınır. İlk 300 ms ve son
-100 ms `settled=0` olur; özet bunları frekans karşılaştırmasına katmaz. Donanım
+Hedef 18 kHz'dir. İlk 300 ms `settled=0` olur; özet bunları frekans
+karşılaştırmasına katmaz. Donanım
 hataları, geçiş sırasında oluşsa da raporlanır. `audio_uart_failures` debugger'da
 izlenebilir. Alıcı kaynaklı satır kaybını saptamak için örnek sayısı incelenmelidir.
 
@@ -79,8 +73,9 @@ sürekliliği çıkarılmaz. Sınır veya boşluk çevresinde ikinci, daha sık 
   40 Hz yaklaşık 37,914 Hz bulundu. Bu yapılandırma ile en alt frekansların
   hassas ölçülebildiği iddia edilemez. Düşük aralık için 16 kHz örneklemeli
   ayrı test veya daha uzun analiz penceresi gerekir.
-- Sentetik sinüslerde 50 Hz–20 kHz test noktaları 1 Hz'den küçük hatayla bulundu.
-  Bu yalnızca analiz yazılımı kanıtıdır; **henüz fiziksel bant ölçümü değildir**.
+- Sentetik sinüs testleri 20 Hz–20 kHz aralığındaki FFT kodunu kontrol eder.
+  Hoparlör/mikrofon fiziksel testinde bu sürüm yalnızca 18 kHz noktasını ölçer;
+  bu **fiziksel bant ölçümü değildir**.
 - Kart sonucu hoparlör/amfi + mesafe/oda + mikrofon + I2S + analiz zincirine
   aittir. Düşük veya yüksek frekansta başarısızlık tek başına mikrofon sınırı
   değildir. Mikrofonu tek başına karakterize etmek için kalibre kaynak/referans
@@ -90,7 +85,7 @@ sürekliliği çıkarılmaz. Sınır veya boşluk çevresinde ikinci, daha sık 
 ## Yazılım doğrulaması
 
 `bash tests/run_host_tests.sh`: normal marş ve mikrofon testleri, 48 kHz capture,
-iki tam saf-sinüs taraması, CSV/settling/hata yolları ve sentetik FFT taraması.
+sabit 18 kHz çıkış, CSV/settling/hata yolları ve sentetik FFT taraması.
 `python3 tests/mic_range_summary_test.py`: eksik veri, NA/alias, geçiş ve donanım
 hatalarının yanlışlıkla başarı sayılmaması. HAL host testleri gerçek akustiği veya
 fiziksel I2S zamanlamasını emüle etmez.

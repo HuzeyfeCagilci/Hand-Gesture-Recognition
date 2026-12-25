@@ -83,38 +83,23 @@ int main(void)
     assert(Tone_Start(&h) == HAL_ERROR && starts == 0U);
     h.FrameInit.FrameLength = 64U;
     assert(Tone_Start(&h) == HAL_OK && Tone_Start(&h) == HAL_BUSY);
-    static const unsigned expected_hz[] = MIC_RANGE_FREQUENCIES;
-    const unsigned step_frames = 143973U; /* 3 s, rounded at nominal Fs. */
-    const unsigned count = sizeof(expected_hz) / sizeof(expected_hz[0]);
-    const unsigned cycle = step_frames * count;
-    int16_t *reference = calloc(cycle, sizeof(*reference));
-    assert(reference);
     unsigned crossings = 0;
     int16_t previous = 0;
-    for (unsigned frame = 0; frame < 2U * cycle; ++frame) {
+    const unsigned frames = 47991U;
+    for (unsigned frame = 0; frame < frames; ++frame) {
         unsigned slot = frame % 512U;
         int16_t sample = dma_output[2U * slot];
         assert(sample == dma_output[2U * slot + 1U] && abs(sample) <= 3200);
-        if (frame < cycle) reference[frame] = sample;
-        else assert(sample == reference[frame - cycle]);
-        unsigned step = (frame / step_frames) % count;
-        if (expected_hz[step] == 0U) assert(sample == 0);
         if (previous <= 0 && sample > 0) ++crossings;
         previous = sample;
-        if ((frame + 1U) % step_frames == 0U) {
-            assert(abs((int)crossings - (int)(3U * expected_hz[step])) <= 1);
-            crossings = 0U;
-            previous = 0;
-        }
         if (slot == 255U) Tone_TxHalfCallback(&h);
         if (slot == 511U) Tone_TxCompleteCallback(&h);
-        if (slot == 255U || slot == 511U) {
-            assert((tone_range_position >> 24U) == ((frame + 1U) / step_frames) % count);
-            assert((tone_range_position & 0x00ffffffU) == (frame + 1U) % step_frames);
-        }
+        if (slot == 255U || slot == 511U)
+            assert((tone_range_position >> 24U) == MIC_RANGE_FIXED_STEP);
         assert(tone_state == TONE_PLAYING);
     }
-    free(reference);
+    assert(abs((int)crossings - (int)MIC_RANGE_FIXED_HZ) <= 2);
+    assert(tone_current_hz == MIC_RANGE_FIXED_HZ);
     assert(starts == 1U);
     tick = UINT32_MAX - 50U;
     AudioSerial_Start();
@@ -123,17 +108,17 @@ int main(void)
     AudioSerial_Task();
     assert(uart_lines == 1U);
     tick = 49U;
-    tone_range_position = (12U << 24U) | 23995U;
+    tone_range_position = (MIC_RANGE_FIXED_STEP << 24U) | 23995U;
     audio_status = AUDIO_PEAK_FOUND;
     detected_hz = 1000.1f;
     audio_rms = 0.0057f;
     AudioSerial_Task();
-    assert(strcmp(uart_line, "12,1000,1000.1,5700,2,1,1,0,0,0,0,47991\r\n") == 0);
-    tone_range_position = 12U << 24U;
+    assert(strcmp(uart_line, "24,18000,1000.1,5700,2,1,1,0,0,0,0,47991\r\n") == 0);
+    tone_range_position = MIC_RANGE_FIXED_STEP << 24U;
     tick += 100U;
     audio_status = AUDIO_QUIET;
     AudioSerial_Task();
-    assert(strstr(uart_line, "12,1000,NA,5700,3,0,") == uart_line);
+    assert(strstr(uart_line, "24,18000,NA,5700,3,0,") == uart_line);
     h.ErrorCode = HAL_SAI_ERROR_OVR;
     d.ErrorCode = HAL_DMA_ERROR_TE;
     tick += 100U;
@@ -143,5 +128,5 @@ int main(void)
     tick += 100U;
     AudioSerial_Task();
     assert(audio_uart_failures == 1U && polls == 4U);
-    puts("PASS: two complete 78 s sweeps, 20 Hz..20 kHz pitches, silence, stereo, one DMA, CSV, settling, clock wrap, UART/SAI/DMA errors");
+    puts("PASS: continuous 18 kHz tone, stereo, one DMA, CSV, settling, clock wrap, UART/SAI/DMA errors");
 }

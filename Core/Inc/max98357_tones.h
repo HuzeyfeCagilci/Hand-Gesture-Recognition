@@ -6,7 +6,7 @@
  * I2S 16-bit extended (16-bit data in 32-bit slots), stereo,
  * asynchronous master TX; circular halfword DMA. Does not initialize
  * peripherals, change clocks or touch the microphone's SAI1 Block A.
- * Default builds use mic_range_tones.c: repeated 20 Hz..20 kHz pure-tone sweep.
+ * Default test builds use mic_range_tones.c: a continuous 18 kHz pure tone.
  * max98357_tones.c is retained as the separate, inactive anthem implementation. */
 enum { TONE_IDLE = 0, TONE_PLAYING = 1, TONE_DONE = 2, TONE_ERROR = -1 };
 extern volatile int tone_state;

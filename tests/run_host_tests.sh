@@ -20,6 +20,8 @@ flags=(-std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined
     -lm -o build/host-tests/mic_capture_48k_test
 "${CC:-gcc}" "${flags[@]}" Core/Src/audio_dsp.c tests/mic_range_dsp_test.c \
     -lm -o build/host-tests/mic_range_dsp_test
+"${CC:-gcc}" "${flags[@]}" -DMIC_RECORD Core/Src/mic_record.c tests/mic_record_test.c \
+    -o build/host-tests/mic_record_test
 # LeakSanitizer cannot operate under the execution environment's ptrace.
 # AddressSanitizer and UndefinedBehaviorSanitizer remain enabled.
 ASAN_OPTIONS=detect_leaks=0 build/host-tests/audio_dsp_test
@@ -28,3 +30,7 @@ ASAN_OPTIONS=detect_leaks=0 build/host-tests/tone_playback_test
 ASAN_OPTIONS=detect_leaks=0 build/host-tests/mic_range_test
 ASAN_OPTIONS=detect_leaks=0 build/host-tests/mic_capture_48k_test
 ASAN_OPTIONS=detect_leaks=0 build/host-tests/mic_range_dsp_test
+ASAN_OPTIONS=detect_leaks=0 build/host-tests/mic_record_test | python3 tests/record_test.py
+"${CC:-gcc}" "${flags[@]}" -DMIC_RECORD -DWATCHHAND_FMCW Core/Src/mic_record.c \
+    tests/watchhand_test.c -lm -o build/host-tests/watchhand_test
+ASAN_OPTIONS=detect_leaks=0 build/host-tests/watchhand_test | python3 tests/watchhand_test.py

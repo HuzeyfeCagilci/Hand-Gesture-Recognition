@@ -32,9 +32,7 @@ message("Build type: " ${CMAKE_BUILD_TYPE})
 enable_language(C ASM)
 
 # Create an executable object type
-add_executable(${CMAKE_PROJECT_NAME}
-    Core/Src/sonar.c
-    Core/Src/mic.c)
+add_executable(${CMAKE_PROJECT_NAME} Core/Src/sonar.c)
 
 # Add STM32CubeMX generated sources
 add_subdirectory(cmake/stm32cubemx)
@@ -45,15 +43,29 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 )
 
 # Add sources to executable
-option(MIC_RANGE_TEST "Build 48 kHz microphone frequency-range sweep" ON)
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE Core/Src/audio_dsp.c)
-if(MIC_RANGE_TEST)
-    target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-        Core/Src/mic_range_tones.c Core/Src/mic_range_serial.c)
-    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE MIC_RANGE_TEST)
+option(MIC_RANGE_TEST "Build 48 kHz microphone frequency-range sweep" OFF)
+option(MIC_RECORD "Stream 200 ms microphone recordings over USART2" ON)
+option(WATCHHAND_FMCW "Transmit 15-18 kHz FMCW while recording" ON)
+if(WATCHHAND_FMCW AND NOT MIC_RECORD)
+    message(FATAL_ERROR "WATCHHAND_FMCW requires MIC_RECORD (use the WatchHand preset)")
+endif()
+if(MIC_RECORD)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE Core/Src/mic_record.c)
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE MIC_RECORD)
+    if(WATCHHAND_FMCW)
+        target_sources(${CMAKE_PROJECT_NAME} PRIVATE Core/Src/watchhand_fmcw.c)
+        target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE WATCHHAND_FMCW)
+    endif()
 else()
-    target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-        Core/Src/audio_serial.c Core/Src/max98357_tones.c)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE Core/Src/mic.c Core/Src/audio_dsp.c)
+    if(MIC_RANGE_TEST)
+        target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+            Core/Src/mic_range_tones.c Core/Src/mic_range_serial.c)
+        target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE MIC_RANGE_TEST)
+    else()
+        target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+            Core/Src/audio_serial.c Core/Src/max98357_tones.c)
+    endif()
 endif()
 
 # Add include paths

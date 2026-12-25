@@ -74,6 +74,7 @@ static void MX_SAI2_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+#ifndef MIC_RECORD
 void HAL_SAI_TxHalfCpltCallback(SAI_HandleTypeDef *h)
 {
     Tone_TxHalfCallback(h);
@@ -83,6 +84,7 @@ void HAL_SAI_TxCpltCallback(SAI_HandleTypeDef *h)
 {
     Tone_TxCompleteCallback(h);
 }
+#endif
 /* USER CODE END 0 */
 
 /**
@@ -125,11 +127,11 @@ int main(void) {
   /* USER CODE BEGIN 2 */
   // Sonar_Init();
   AudioSerial_Start();
-  /* USER CODE BEGIN 2 */
+#ifndef MIC_RECORD
   if (Tone_Start(&hsai_BlockA2) != HAL_OK) {
     /* B/DMA ayarlarını kontrol et: tone_state = -1 */
   }
-  /* USER CODE END 2 */
+#endif
   /* USER CODE END 2 */
 
   /* Initialize leds */
@@ -252,7 +254,7 @@ static void MX_SAI1_Init(void) {
   hsai_BlockA1.Init.OutputDrive = SAI_OUTPUTDRIVE_DISABLE;
   hsai_BlockA1.Init.NoDivider = SAI_MASTERDIVIDER_ENABLE;
   hsai_BlockA1.Init.FIFOThreshold = SAI_FIFOTHRESHOLD_HF;
-#ifdef MIC_RANGE_TEST
+#if defined(MIC_RANGE_TEST) || defined(MIC_RECORD)
   hsai_BlockA1.Init.AudioFrequency = SAI_AUDIO_FREQUENCY_48K;
 #else
   hsai_BlockA1.Init.AudioFrequency = SAI_AUDIO_FREQUENCY_16K;
@@ -358,7 +360,7 @@ static void MX_USART2_UART_Init(void) {
 
   /* USER CODE END USART2_Init 1 */
   huart2.Instance = USART2;
-  huart2.Init.BaudRate = 115200;
+  huart2.Init.BaudRate = 2000000;
   huart2.Init.WordLength = UART_WORDLENGTH_8B;
   huart2.Init.StopBits = UART_STOPBITS_1;
   huart2.Init.Parity = UART_PARITY_NONE;

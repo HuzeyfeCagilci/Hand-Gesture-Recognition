@@ -1,0 +1,136 @@
+# Mikrofon kayıtlarını karşılaştırma
+
+## WatchHand ile FMCW yayını
+
+**Debug** ve **Release** varsayılan olarak FMCW yayını ve eşzamanlı mikrofon kaydı yapar. **WatchHand** aynı ayarları ayrı bir dizinde derler.
+
+```bash
+cmake --preset Debug
+cmake --build --preset Debug
+```
+
+| Karta yüklenen dosya | Hoparlör | USART2 |
+| --- | --- | --- |
+| `build/Debug/stm_1.elf`, Release veya WatchHand ELF | 15–18 kHz FMCW | `FMCW4816` başlıklı ses |
+| `build/MicRecord/stm_1.elf` | Kapalı | `PCM48K16` başlıklı ses |
+| `build/MicRange/stm_1.elf` | Sabit 18 kHz | CSV ölçüm sonuçları |
+
+Derlemek karttaki yazılımı değiştirmez. Python karttan CSV alırsa ham sesi
+geri oluşturamaz. FMCW için örneğin `build/Debug/stm_1.elf` dosyasını yüklemek gerekir.
+Notebook'un ilk hücresini yeniden çalıştırarak güncel Python modülünü yükle.
+
+MAX98357A bağlantıları LRC = PB12, BCLK = PB13 ve DIN = PB15.
+Kart çalıştığı sürece SAI2 dairesel DMA ile aynı 600 örneği iki kanalda tekrarlar.
+Yayın notebook'taki kayıt hücresi bitince de sürer. SAI1, INMP441'in sol
+kanalını eşzamanlı alır. Tek bir 200 ms kayıt paketi 16 tarama süresini kapsar.
+Paket başlangıcı ile tarama başlangıcı hizalı kabul edilmez.
+
+[WatchHand makalesinin 3.2 ve 3.3.1 bölümleri](https://arxiv.org/html/2602.21610v1)
+18–21 kHz bandı, 48 kHz nominal örnekleme, 16 bit PCM ve 600 örneklik
+tarama periyodu verir. Bu uyarlamada her 12,5 ms'de bir 15–18 kHz doğrusal yukarı tarama
+kullanılır. Faz, saniye cinsinden t için `2π(15000t + 120000t²)` radyandır.
+Mevcut sabit ton testindeki 3200 PCM tepe değeri korunur. Tarama sınırındaki
+faz sıçramasını yumuşatmak için her uçta 12 örneklik yarım kosinüs uygulanır.
+Bunlar karta özgü tercihlerdir. Fiziksel frekans, ses seviyesi ve mikrofon
+yanıtı ölçülmemiştir. Bu profil ham ses üretir ve toplar. Makaledeki yankı
+profili çıkarımı ve el pozu modeli bu adımın dışında kalır.
+
+## Jupyter Notebook
+
+[`tools/record.ipynb`](../tools/record.ipynb) dosyasını VS Code'da açıp Python
+çekirdeği olarak `.venv/bin/python` veya `build/record-venv/bin/python` seç. JupyterLab ile açmak için
+proje kökünde `build/record-venv/bin/jupyter-lab tools/record.ipynb` çalıştır.
+
+İlk iki kod hücresini çalıştırıp portu ve fonksiyonları hazırla.
+`record.plot_fmcw()` seri portu açmadan dört sentetik taramayı gösterir.
+Her kaydı ayrı
+bir hücrede al. Örneğin ortam sesi ve el hareketini karşılaştırmak için şu
+çağrıları sırayla kullanabilirsin.
+
+```python
+ses1 = kayit_al(3, "Ortam")
+ses2 = kayit_al(2.5, "Hareket")
+karsilastir("Ortam", "Hareket")
+```
+
+`kayit_al()` varsayılan olarak 10 saniye alır. Ad verilmezse otomatik
+numaralandırılır. Aynı ad ikinci kez kullanılırsa önceki veri korunur.
+`kayitlar["Ortam"]` işaretli 16 bit NumPy dizisidir. Kayıtlar bellekte kalır.
+
+Notebook ve terminal varsayılan olarak 15–18 kHz Butterworth bant geçiren filtre
+kullanır. Python, kayıt bittikten sonra tüm örnekleri SciPy ile ileri ve geri
+süzer (`butter(4, ...)`, `sosfiltfilt`). Bu işlem faz kaymasını önler. Bant
+kenarlarında genlik yaklaşık 6 dB azalır. İlk ve son örneklerde geçici etkiler
+olabilir. Seri aktarım 48 kHz tam bant olarak devam eder. Filtre mevcut
+kayıtları değiştirmez.
+
+Aynı kaydı ham ve filtreli karşılaştırmak için yeni bir ad seç.
+
+```python
+ham = kayit_al(3, "Ham", filtre=False)
+if ham is not None:
+    kayitlar["Filtreli"] = record.butterworth(ham)
+    karsilastir("Ham", "Filtreli")
+```
+
+`karsilastir()` tüm kayıtları başlangıçlarına göre hizalar. Zaman, genlik
+ve spektrogram renk ölçekleri ortaktır. Gri bölgelerde kayıt yoktur.
+`karsilastir(zaman_s=(1, 2), frekans_khz=(14, 19))` ile seçtiğin bölgeyi
+yeniden kayıt almadan inceleyebilirsin. Grafikler hücrenin altında gösterilir.
+Tek tek taramaları görmek için `karsilastir(zaman_s=(0, 0.05), frekans_khz=(14, 19))`
+çalıştır. En fazla 200 ms'lik görünümlerde spektrogram 128 örneklik Hann
+penceresi ve 8 örneklik kayma kullanır. Uzun görünümdeki 2048 örneklik
+pencere birkaç taramayı birlikte gösterir.
+İşin bittiğinde çekirdeği kapat. Grafiğin notebook dosyasına eklenmesini
+istemiyorsan kaydetmeden önce tüm çıktıları temizle.
+
+## Terminal
+
+Seri terminali kapat ve proje kökünde çalıştır.
+
+```bash
+build/record-venv/bin/python tools/record.py
+```
+
+Ham veriyi görmek için `--raw` ekle. Kart olmadan referansı incelemek için aynı komuta `--preview-fmcw` ekle.
+
+Varsayılan port `/dev/ttyACM0`. Farklı bir port için komutun sonuna örneğin
+`/dev/ttyACM1` ekle. Süreyi seçmek için `--seconds 2.5` ekle. Varsayılan süre
+10 saniyedir. Betik 200 ms'lik paketleri toplar, seri portu kapatır ve
+iki grafiği açar. Ses yalnızca bellekte tutulur. Pencere kapandığında program
+sonlanır. WAV veya grafik dosyası oluşturulmaz.
+
+- Üstteki dalga biçimi genliği tam ölçeğe göre gösterir.
+- Alttaki spektrogramda yatay eksen zaman, dikey eksen frekanstır.
+  Parlak renkler daha güçlü bileşenleri gösterir. Renk ölçeği dBFS cinsindendir.
+- Araç çubuğundaki büyüteçle bir alanı seç. İki grafiğin zaman ekseni birlikte
+  yakınlaşır. Ev simgesi başlangıç görünümüne döner.
+
+Paket başlığı veya sağlama toplamı hatası algılanırsa kayıt yeniden başlar.
+Üç saniye geçerli paket alınamazsa betik hata verir. Toplam bekleme sınırı
+30 saniye ile istenen sürenin üç katından büyük olanıdır.
+Pakette sıra numarası bulunmadığı için bir paketin tamamı iz
+bırakmadan kaybolursa bu durum tespit edilemez.
+
+## Python ortamını ve sessiz kayıt profilini kurma
+
+```bash
+python3 -m venv build/record-venv
+build/record-venv/bin/python -m pip install pyserial numpy scipy matplotlib PyQt6
+build/record-venv/bin/python -m pip install jupyterlab ipykernel matplotlib-inline
+cmake --preset MicRecord
+cmake --build --preset MicRecord
+```
+
+Karta `build/MicRecord/stm_1.elf` dosyasını yükle. Bu profil INMP441'in sol
+kanalını (L/R = GND) kullanır. Hoparlör sessiz kalır. Mevcut 18 kHz testi
+yalnızca `MicRange` profilinde korunur.
+
+Kart açılıştaki yaklaşık 90 ms'yi atlayıp sürekli yayın yapar. DMA bir sonraki
+480 örneği alırken önceki 480 örnek USART2 üzerinden gönderilir (2.000.000 baud,
+8N1). Her paket `FMCW4816\n` veya `PCM48K16\n` başlığı, 19.200 bayt mono PCM (işaretli 16 bit,
+little-endian) ve PCM'in 4 baytlık Adler-32 sağlama toplamından (little-endian)
+oluşur. Süre en yakın örneğe yuvarlanır. Son paket doğrulandıktan sonra fazla
+örnekler atılır. 10 saniye için 48.000 Hz nominal hızla 480.000 örnek alınır. Mevcut PLL
+ayarına göre hesaplanan hız yaklaşık 47.991 Hz, fiziksel süre yaklaşık 10,002 s'dir.
+Gerçek hız için WS pini ölçülmelidir.

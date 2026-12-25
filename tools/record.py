@@ -1,0 +1,226 @@
+"""WatchHand veya MicRecord akışından sesi belleğe al ve göster."""
+import argparse
+import math
+import time
+import zlib
+
+RATE = 48_000
+SECONDS = 10
+HEADER = b"PCM48K16\n"
+FMCW_HEADER = b"FMCW4816\n"
+PROFILES = {HEADER: "MicRecord · hoparlör kapalı", FMCW_HEADER: "WatchHand · 15–18 kHz FMCW"}
+CHIRP_SAMPLES = 600
+PCM_BYTES = 9600 * 2
+PACKET_BYTES = len(HEADER) + PCM_BYTES + 4
+
+
+class ProfileError(OSError):
+    """Kart ses paketleri yerine test sonuçlarını gönderiyor."""
+
+
+def _sample_count(seconds):
+    if not math.isfinite(seconds) or round(seconds * RATE) < 1:
+        raise ValueError("Süre en az bir örnek verecek kadar uzun ve pozitif olmalı.")
+    return round(seconds * RATE)
+
+
+def receive(port, seconds=SECONDS):
+    target = 2 * _sample_count(seconds)  # 16 bit mono
+
+    data = bytearray()
+    audio = bytearray()
+    active_header = None
+    csv_seen = False
+    start = last_packet = time.monotonic()
+    while time.monotonic() - start < max(30, 3 * seconds):
+        if time.monotonic() - last_packet >= 3:
+            if active_header is None and csv_seen:
+                raise ProfileError("3 saniye içinde geçerli ses paketi alınamadı. "
+                                   "Seri akışta 18 kHz testine ait CSV verisi görüldü. "
+                                   "FMCW ve kayıt için build/WatchHand/stm_1.elf, "
+                                   "sessiz kayıt için build/MicRecord/stm_1.elf dosyasını kontrol et.")
+            if not audio and not data:
+                raise TimeoutError("Seri port açıldı ama 3 saniye boyunca hiç veri gelmedi.")
+            break
+
+        data.extend(port.read(4096))
+        # Eski CSV satırları veya PCM içindeki benzer baytlar geçerli paketi engellemesin.
+        if active_header is None and not csv_seen:
+            csv_seen = b"range_step,target_hz," in data or b"24,18000," in data
+        if len(data) < PACKET_BYTES:
+            continue
+
+        # Bir okuma sonraki paketin başını da içerebilir.
+        pos = min((data.index(h) for h in PROFILES if h in data), default=-1)
+        if pos != 0:
+            if audio:
+                print("\nPaket sınırı kayboldu. Kayıt yeniden başlıyor.")
+                audio.clear()
+            if pos < 0:
+                del data[:1 - len(HEADER)]  # Bölünmüş başlığı koru.
+                continue
+            del data[:pos]
+            if len(data) < PACKET_BYTES:
+                continue
+
+        header = bytes(data[:len(HEADER)])
+        pcm = data[len(HEADER):PACKET_BYTES - 4]
+        checksum = int.from_bytes(data[PACKET_BYTES - 4:PACKET_BYTES], "little")
+        if zlib.adler32(pcm) != checksum:
+            del data[:len(HEADER)]
+            if audio:
+                print("\nBozuk paket alındı. Kayıt yeniden başlıyor.")
+                audio.clear()
+            continue
+
+        del data[:PACKET_BYTES]
+        if active_header != header:
+            if audio:
+                raise OSError("Kayıt sırasında kart profili değişti. Kaydı tekrarla.")
+            active_header = header
+            print(PROFILES[header])
+        # Son paketi de doğruladıktan sonra yalnızca istediğimiz örnekleri al.
+        audio.extend(pcm[:target - len(audio)])
+        last_packet = time.monotonic()
+        elapsed = len(audio) / (2 * RATE)
+        print(f"\rKayıt  {elapsed:g} / {seconds:g} s", end="", flush=True)
+        if len(audio) == target:
+            print()
+            return audio
+    raise TimeoutError(f"\n{seconds:g} saniyelik kayıt tamamlanamadı. "
+                       "Seri portu ve karttaki kayıt profilini kontrol et.")
+
+
+def fmcw_reference():
+    """WatchHand vericisinin 600 örneklik tek taramasını üret (16 bit PCM)."""
+    import numpy as np
+
+    n = np.arange(CHIRP_SAMPLES)
+    t = n / RATE
+    phase = 2 * np.pi * (15000 * t + 120000 * t**2)
+    edge = np.minimum(n, CHIRP_SAMPLES - 1 - n)
+    gain = 0.5 - 0.5 * np.cos(np.pi * np.minimum(edge / 12, 1))
+    return np.rint(3200 * gain * np.sin(phase)).astype("<i2")
+
+
+def plot_fmcw():
+    """Seri portu açmadan dört sentetik tarama göster."""
+    import numpy as np
+
+    plot_recordings({"Sentetik FMCW referansı": np.tile(fmcw_reference(), 4)},
+                    frequency_range=(14, 19))
+
+
+def plot_audio(pcm, *, time_range=None, frequency_range=(0, 24)):
+    plot_recordings({"": pcm}, time_range=time_range, frequency_range=frequency_range)
+
+
+def plot_recordings(recordings, *, time_range=None, frequency_range=(0, 24)):
+    """Adlandırılmış 16 bit mono kayıtları ortak zaman, genlik ve renk ölçeğinde çiz."""
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    if not recordings:
+        raise ValueError("Önce en az bir kayıt al.")
+    signals = {name: np.frombuffer(pcm, dtype="<i2") for name, pcm in recordings.items()}
+    duration = max(len(x) for x in signals.values()) / RATE
+    if time_range is None:
+        time_range = (0, duration)
+    if not 0 <= time_range[0] < time_range[1] <= duration:
+        raise ValueError(f"Zaman aralığını 0 ile {duration:g} saniye arasında seç.")
+    if not 0 <= frequency_range[0] < frequency_range[1] <= 24:
+        raise ValueError("Frekans aralığını 0 ile 24 kHz arasında seç.")
+
+    plt.close("MicRecord")
+    count = len(signals)
+    if count == 1:
+        fig, axes = plt.subplots(2, 1, num="MicRecord", sharex=True, figsize=(12, 7),
+                                 height_ratios=(1, 1.6), layout="constrained")
+        rows = [axes]
+    else:
+        fig, rows = plt.subplots(count, 2, num="MicRecord", sharex=True, sharey="col",
+                                 figsize=(13, 3.2 * count), layout="constrained")
+    fig.canvas.manager.set_window_title("Mikrofon · 48 kHz · 16 bit mono")
+
+    # 42,7 ms'lik standart pencere, 12,5 ms'lik taramaları birbirine karıştırır.
+    # Kısa görünümde yalnızca seçili bölgenin çevresini hesapla.
+    detail = round((time_range[1] - time_range[0]) * RATE) <= 9600
+    size, nfft = (128, 512) if detail else (2048, 2048)
+    hop = 8 if detail else max(240, math.ceil(duration * RATE / 4000))
+    window = np.hanning(size)
+    dt, df = hop / RATE, RATE / nfft / 1000
+    for (name, raw), (wave, spect) in zip(signals.items(), rows):
+        samples = raw.astype(np.float32) / 32768
+        end = len(samples) / RATE
+        label = f"{name} · {end:g} s" if name else "Dalga biçimi"
+        wave.plot(np.arange(len(samples)) / RATE, samples, color="#007c83", lw=0.6)
+        wave.set_title(label, loc="left", weight="bold")
+        wave.set_ylabel("Genlik (tam ölçek)")
+        wave.grid(alpha=0.2)
+
+        padded = np.pad(samples, size // 2)
+        first = min(len(samples), int(time_range[0] * RATE)) if detail else 0
+        stop = math.ceil(time_range[1] * RATE) + hop if detail else None
+        frames = np.lib.stride_tricks.sliding_window_view(padded, size)[first:stop:hop]
+        magnitude = np.abs(np.fft.rfft(frames * window, n=nfft)) / window.sum()
+        magnitude[:, 1:-1] *= 2
+        db = 20 * np.log10(np.maximum(magnitude, 1e-6))
+        left = first / RATE - dt / 2
+        image = spect.imshow(db.T, origin="lower", aspect="auto", cmap="magma",
+                             extent=(left, left + len(frames)*dt, -df/2, 24 + df/2),
+                             vmin=-120, vmax=0, interpolation="nearest")
+        spect.set_title("Spektrogram", loc="left", weight="bold")
+        spect.set(ylabel="Frekans (kHz)", xlim=time_range, ylim=frequency_range)
+        if end < duration:
+            for ax in (wave, spect):
+                ax.axvspan(end, duration, color="#e3e7eb", zorder=3)
+    if count > 1:
+        rows[-1][0].set_xlabel("Zaman (s)")
+    rows[-1][1].set_xlabel("Zaman (s)")
+    fig.colorbar(image, ax=[row[1] for row in rows], label="Seviye (dBFS)")
+    plt.show()
+
+
+def butterworth(samples):
+    """48 kHz mono kaydın tamamını 15–18 kHz bandında sıfır fazlı süz."""
+    import numpy as np
+    from scipy.signal import butter, sosfiltfilt
+
+    sos = butter(4, (15000, 18000), btype="bandpass", fs=RATE, output="sos")
+    # Paket sınırlarında geçici tepki oluşmaması için kaydı tek seferde süz.
+    padlen = min(3 * (2 * len(sos) + 1), len(samples) - 1)
+    filtered = sosfiltfilt(sos, samples, padlen=padlen)
+    return np.clip(np.rint(filtered), -32768, 32767).astype("<i2")
+
+
+def capture(port_name, seconds=SECONDS):
+    """Portu yalnızca kayıt süresince aç ve ham PCM verisini döndür."""
+    import serial
+
+    _sample_count(seconds)  # Geçersiz süre için seri portu açma.
+    with serial.Serial(port_name, 2_000_000, timeout=0.1) as port:
+        return receive(port, seconds)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("port", nargs="?", default="/dev/ttyACM0")
+    parser.add_argument("--seconds", type=float, default=SECONDS, help="Kayıt süresi (s)")
+    parser.add_argument("--raw", action="store_true", help="15–18 kHz Butterworth filtresini kapat")
+    parser.add_argument("--preview-fmcw", action="store_true", help="Kart olmadan FMCW referansını çiz")
+    args = parser.parse_args()
+    if args.preview_fmcw:
+        plot_fmcw()
+        return
+    try:
+        pcm = capture(args.port, args.seconds)
+        if not args.raw:
+            import numpy as np
+            pcm = butterworth(np.frombuffer(pcm, dtype="<i2"))
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"{error}\n")
+    plot_audio(pcm)
+
+
+if __name__ == "__main__":
+    main()

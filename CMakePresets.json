@@ -8,7 +8,9 @@
             "binaryDir": "${sourceDir}/build/${presetName}",
 		    "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
             "cacheVariables": {
-                "MIC_RANGE_TEST": "ON"
+                "MIC_RANGE_TEST": "OFF",
+                "MIC_RECORD": "ON",
+                "WATCHHAND_FMCW": "ON"
             }
         },
         {
@@ -26,10 +28,23 @@
             }
         },
         {
+            "name": "MicRecord",
+            "inherits": "Debug",
+            "cacheVariables": {
+                "WATCHHAND_FMCW": "OFF"
+            }
+        },
+        {
+            "name": "WatchHand",
+            "inherits": "Debug"
+        },
+        {
             "name": "MicRange",
             "inherits": "Debug",
             "cacheVariables": {
-                "MIC_RANGE_TEST": "ON"
+                "MIC_RANGE_TEST": "ON",
+                "MIC_RECORD": "OFF",
+                "WATCHHAND_FMCW": "OFF"
             }
         }
     ],
@@ -45,6 +60,14 @@
         {
             "name": "MicRange",
             "configurePreset": "MicRange"
+        },
+        {
+            "name": "MicRecord",
+            "configurePreset": "MicRecord"
+        },
+        {
+            "name": "WatchHand",
+            "configurePreset": "WatchHand"
         }
     ]
 }

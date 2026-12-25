@@ -8,7 +8,6 @@
 #include <stdio.h>
 
 extern UART_HandleTypeDef huart2;
-static const uint16_t targets[] = MIC_RANGE_FREQUENCIES;
 static uint32_t last_report;
 volatile uint32_t audio_uart_failures;
 
@@ -38,11 +37,10 @@ void AudioSerial_Task(void)
     uint32_t step = position >> 24U, frame = position & 0x00ffffffU;
     uint32_t tx_sai, tx_dma;
     ToneRange_GetErrors(&tx_sai, &tx_dma);
-    unsigned target = step < sizeof(targets) / sizeof(targets[0]) ? targets[step] : 0U;
+    unsigned target = step == MIC_RANGE_FIXED_STEP ? MIC_RANGE_FIXED_HZ : 0U;
     /* Exclude old FFT windows at transitions and the end fade. */
     int settled = tone_sample_rate_hz > 0.0f &&
-        frame >= (uint32_t)(tone_sample_rate_hz * 0.300f) &&
-        frame < (uint32_t)(tone_sample_rate_hz * 2.900f);
+        frame >= (uint32_t)(tone_sample_rate_hz * 0.300f);
     char measured[24] = "NA", line[192];
     if (audio_status == AUDIO_PEAK_FOUND && isfinite(detected_hz) && detected_hz >= 0.0f) {
         uint32_t tenths = (uint32_t)(detected_hz * 10.0f + 0.5f);
