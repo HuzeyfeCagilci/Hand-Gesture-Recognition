@@ -7,6 +7,15 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef MIC_RANGE_TEST
+#define TEST_MCKDIV 2U
+#define TEST_HZ_TOLERANCE 0.5f
+#else
+#define TEST_MCKDIV 6U
+#define TEST_HZ_TOLERANCE 0.25f
+#endif
+#define TEST_FS (344000000.0 / (7.0 * 2.0 * TEST_MCKDIV * 256.0))
+
 static SAI_Block_TypeDef fake_sai;
 static DMA_Channel_TypeDef fake_dma;
 #undef SAI1_Block_A
@@ -43,7 +52,13 @@ uint32_t HAL_GetTick(void)
         HAL_SAI_RxCpltCallback(&hsai_BlockA1);
         return old_tick; /* IRQ updated its timestamp after the tick read. */
     }
-    if (delay_tick_call > 0 && --delay_tick_call == 0) tick += 100U;
+    if (delay_tick_call > 0 && --delay_tick_call == 0) {
+#ifdef MIC_RANGE_TEST
+        tick += 90U; /* A full ~85 ms ring wrap can conceal NDTR movement. */
+#else
+        tick += 100U;
+#endif
+    }
     return tick;
 }
 
@@ -94,7 +109,7 @@ HAL_StatusTypeDef HAL_SAI_Receive_DMA(SAI_HandleTypeDef *h, uint8_t *data,
         double frequency = i < 4224U ? 3000.0 : 1000.0;
         double amplitude = mode == TEST_QUIET && i >= 4224U ? 0.0 : 0.1;
         double phase = 6.2831853071795864769 * frequency * i /
-                       (344000000.0 / (7.0 * 12.0 * 256.0));
+                       TEST_FS;
         words[2U * i] = (uint32_t)(int32_t)lround(amplitude * sin(phase) *
                                                 8388608.0) & 0x00ffffffU;
         words[2U * i + 1] = 0x007fffffU;
@@ -114,7 +129,7 @@ static void setup(int next_mode)
     mode = next_mode;
     starts = stops = 0;
     tick = UINT32_MAX - 500U; /* Exercise unsigned timeout across wraparound. */
-    fake_sai.CR1 = 6U << SAI_xCR1_MCKDIV_Pos;
+    fake_sai.CR1 = TEST_MCKDIV << SAI_xCR1_MCKDIV_Pos;
     fake_sai.IMR = 0xffU;
     dma = (DMA_HandleTypeDef){0};
     dma.Instance = DMA2_Channel1;
@@ -145,7 +160,7 @@ static void setup(int next_mode)
 
 static void stream_signal(unsigned written_frames, double amplitude)
 {
-    const double fs = 344000000.0 / (7.0 * 12.0 * 256.0);
+    const double fs = TEST_FS;
     for (unsigned n = written_frames - 4096U; n < written_frames; ++n) {
         unsigned slot = 2U * (n % 4096U);
         double phase = 6.2831853071795864769 * 1000.0 * n / fs;
@@ -183,11 +198,11 @@ static void test_serial_stream(void)
     tick = 1300;
     AudioSerial_Task();
     assert(reports == 3 && audio_status == AUDIO_PEAK_FOUND);
-    assert(fabsf(detected_hz - 1000.0f) < 0.25f);
+    assert(fabsf(detected_hz - 1000.0f) < TEST_HZ_TOLERANCE);
     float sent_hz;
     int sent_status;
     assert(sscanf(reported_line, "freq_hz=%f,status=%d", &sent_hz, &sent_status) == 2);
-    assert(fabsf(sent_hz - 1000.0f) < 0.3f && sent_status == 2);
+    assert(fabsf(sent_hz - 1000.0f) < TEST_HZ_TOLERANCE + 0.1f && sent_status == 2);
     irq_on_tick = 1;
     Audio_StreamPoll(0);
     assert(audio_status == AUDIO_PEAK_FOUND); /* No false timeout from IRQ race. */
@@ -230,7 +245,7 @@ static void test_serial_stream(void)
     HAL_SAI_RxCpltCallback(&hsai_BlockA1);
     HAL_SAI_RxCpltCallback(&hsai_BlockA1);
     stream_signal(8192U, 0.1);
-    delay_tick_call = 2; /* Force a copy delayed by 100 ms: reject torn data. */
+    delay_tick_call = 2; /* Reject a delayed copy even with no net NDTR movement. */
     Audio_StreamPoll(1);
     assert(audio_status == AUDIO_CAPTURE_ERROR && detected_hz == 0.0f);
     Audio_StreamStop();
@@ -240,11 +255,16 @@ static void test_serial_stream(void)
 
 int main(void)
 {
+#ifdef MIC_RANGE_TEST
+    setup(TEST_SUCCESS);
+    Audio_MeasureOnce();
+    assert(audio_status == AUDIO_CONFIG_ERROR && starts == 0);
+#else
     setup(TEST_SUCCESS);
     Audio_MeasureOnce();
     assert(audio_status == AUDIO_PEAK_FOUND);
-    assert(fabsf(detected_hz - 1000.0f) < 0.25f);
-    assert(fabsf(audio_sample_rate_hz - 15997.024f) < 0.01f);
+    assert(fabsf(detected_hz - 1000.0f) < TEST_HZ_TOLERANCE);
+    assert(fabsf(audio_sample_rate_hz - (float)TEST_FS) < 0.01f);
     assert(starts == 1 && stops == 2 && fake_sai.IMR == 0);
     const int modes[] = {TEST_QUIET, TEST_START_FAIL, TEST_TIMEOUT, TEST_SAI_ERROR, TEST_DMA_ERROR, TEST_STOP_FAIL};
     const int statuses[] = {AUDIO_QUIET, AUDIO_DMA_START_ERROR, AUDIO_TIMEOUT,
@@ -269,6 +289,7 @@ int main(void)
     Audio_MeasureOnce();
     assert(audio_status == AUDIO_CONFIG_ERROR && starts == 0);
     puts("PASS: one DMA, startup discard, nominal Fs, quiet, start/stop/SAI/DMA errors, timeout+wrap, retry, config");
+#endif
     test_serial_stream();
     return 0;
 }

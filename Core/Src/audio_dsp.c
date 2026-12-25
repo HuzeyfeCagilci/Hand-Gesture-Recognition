@@ -57,23 +57,9 @@ static float power(uint32_t k)
     return real[k] * real[k] + imag[k] * imag[k];
 }
 
-int Audio_AnalyzeStereo(const uint32_t *stereo, float sample_rate_hz,
-                        float rms_min, float *hz, float *rms)
+static int analyze_loaded(float mean, float sample_rate_hz, float rms_min,
+                          float *hz, float *rms)
 {
-    if (hz == NULL || rms == NULL) return -1;
-    *hz = 0.0f;
-    *rms = 0.0f;
-    if (stereo == NULL || !isfinite(sample_rate_hz) || sample_rate_hz <= 0.0f ||
-        !isfinite(rms_min) || rms_min < 0.0f) return -1;
-
-    int64_t sum = 0;
-    for (uint32_t i = 0; i < AUDIO_FFT_N; ++i) {
-        int32_t sample = Audio_Decode24(stereo[2U * i]);
-        real[i] = (float)sample / 8388608.0f;
-        sum += sample;
-    }
-    /* Exact integer accumulation avoids a false residual for constant DC. */
-    float mean = (float)sum / (8388608.0f * (float)AUDIO_FFT_N);
     float sumsq = 0.0f;
     for (uint32_t i = 0; i < AUDIO_FFT_N; ++i) {
         float value = real[i] - mean;
@@ -114,4 +100,43 @@ int Audio_AnalyzeStereo(const uint32_t *stereo, float sample_rate_hz,
     }
     *hz = ((float)best + offset) * sample_rate_hz / (float)AUDIO_FFT_N;
     return 2;
+}
+
+int Audio_AnalyzeStereo(const uint32_t *stereo, float sample_rate_hz,
+                        float rms_min, float *hz, float *rms)
+{
+    if (hz == NULL || rms == NULL) return -1;
+    *hz = 0.0f;
+    *rms = 0.0f;
+    if (stereo == NULL || !isfinite(sample_rate_hz) || sample_rate_hz <= 0.0f ||
+        !isfinite(rms_min) || rms_min < 0.0f) return -1;
+
+    int64_t sum = 0;
+    for (uint32_t i = 0; i < AUDIO_FFT_N; ++i) {
+        int32_t sample = Audio_Decode24(stereo[2U * i]);
+        real[i] = (float)sample / 8388608.0f;
+        sum += sample;
+    }
+    /* Exact integer accumulation avoids a false residual for constant DC. */
+    float mean = (float)sum / (8388608.0f * (float)AUDIO_FFT_N);
+    return analyze_loaded(mean, sample_rate_hz, rms_min, hz, rms);
+}
+
+int Audio_AnalyzeMono16(const int16_t *samples, float sample_rate_hz,
+                        float rms_min, float *hz, float *rms)
+{
+    if (hz == NULL || rms == NULL) return -1;
+    *hz = 0.0f;
+    *rms = 0.0f;
+    if (samples == NULL || !isfinite(sample_rate_hz) || sample_rate_hz <= 0.0f ||
+        !isfinite(rms_min) || rms_min < 0.0f) return -1;
+
+    int64_t sum = 0;
+    for (uint32_t i = 0; i < AUDIO_FFT_N; ++i) {
+        int32_t sample = samples[i];
+        real[i] = (float)sample / 32768.0f;
+        sum += sample;
+    }
+    float mean = (float)sum / (32768.0f * (float)AUDIO_FFT_N);
+    return analyze_loaded(mean, sample_rate_hz, rms_min, hz, rms);
 }

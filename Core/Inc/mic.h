@@ -26,6 +26,8 @@ extern volatile uint32_t audio_dma_error;
 void Audio_MeasureOnce(void);
 /* Streaming temporarily switches the existing DMA to circular mode.
  * Poll frequently for errors; analyze=1 snapshots the latest 2048 frames.
+ * MIC_RANGE_TEST disables one-shot capture to reserve only the 4096-frame
+ * streaming DMA ring in SRAM.
  * The two modes share memory and cannot run concurrently.
  */
 void Audio_StreamStart(void);

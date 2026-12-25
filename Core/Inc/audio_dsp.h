@@ -13,6 +13,9 @@
  */
 int Audio_AnalyzeStereo(const uint32_t *stereo, float sample_rate_hz,
                         float rms_min, float *hz, float *rms);
+/* 2048 signed mono samples scaled to int16 full scale. */
+int Audio_AnalyzeMono16(const int16_t *samples, float sample_rate_hz,
+                        float rms_min, float *hz, float *rms);
 int32_t Audio_Decode24(uint32_t word);
 
 #endif

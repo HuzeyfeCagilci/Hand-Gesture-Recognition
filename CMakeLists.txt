@@ -45,11 +45,16 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 )
 
 # Add sources to executable
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    Core/Src/audio_dsp.c
-    Core/Src/audio_serial.c
-    Core/Src/max98357_tones.c
-)
+option(MIC_RANGE_TEST "Build 48 kHz microphone frequency-range sweep" ON)
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE Core/Src/audio_dsp.c)
+if(MIC_RANGE_TEST)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+        Core/Src/mic_range_tones.c Core/Src/mic_range_serial.c)
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE MIC_RANGE_TEST)
+else()
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+        Core/Src/audio_serial.c Core/Src/max98357_tones.c)
+endif()
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE

@@ -1,0 +1,28 @@
+{
+  "version": 5,
+  "links": [],
+  "fileMap": [
+    [
+      "inmp441",
+      "docs/inmp441.md"
+    ]
+  ],
+  "fileDisplayMap": [
+    [
+      "docs/inmp441.md",
+      "INMP441 frekans ölçümü ve 100 ms seri çıkış"
+    ]
+  ],
+  "fileMetadataMap": [
+    [
+      "docs/inmp441.md",
+      {
+        "path": "/docs",
+        "tags": [],
+        "preview": "Reset sonrası main.c, çevre birimleri hazır olduğunda AudioSerialStart() çağırır ve ana döngüde Audi..."
+      }
+    ]
+  ],
+  "tagMap": [],
+  "propertyMap": []
+}

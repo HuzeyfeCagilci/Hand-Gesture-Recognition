@@ -4,24 +4,37 @@
 #include "audio_dsp.h"
 
 #define SKIP_FRAMES 4224U /* > 2^18 SCK startup cycles / 64 SCK per frame */
+#define STREAM_WORDS (4U * AUDIO_FFT_N)
+#ifndef MIC_RANGE_TEST
 #define DMA_WORDS (2U * (SKIP_FRAMES + AUDIO_FFT_N))
+#endif
 #define CAPTURE_TIMEOUT_MS 1500U
 
 extern SAI_HandleTypeDef hsai_BlockA1;
-/* Ordinary .bss in DMA-accessible SRAM1, not stack or uninitialized RAM2.
- * 50176 bytes; both slots remain enabled, LEFT at every even index.
- */
+#ifdef MIC_RANGE_TEST
+/* Sweep-only build needs only the 4096-frame (85 ms) stream ring. */
+static uint32_t rx[STREAM_WORDS];
+#else
+/* Single capture keeps startup discard plus its FFT window: 50176 bytes. */
 static uint32_t rx[DMA_WORDS];
+#endif
+#ifndef MIC_RANGE_TEST
 _Static_assert(DMA_WORDS <= UINT16_MAX, "HAL SAI DMA transfer count overflow");
+#endif
 static volatile uint8_t rx_done, rx_failed;
-/* Reuse rx for a 4096-frame circular ring. The extra 2048-frame snapshot
- * keeps DMA and FFT from accessing the same data while processing.
+/* Reuse rx for a 4096-frame circular ring. Snapshot the latest FFT window
+ * before analysis so DMA and the FFT never access the same data concurrently.
  */
-#define STREAM_WORDS (4U * AUDIO_FFT_N)
+#ifdef MIC_RANGE_TEST
+static int16_t snapshot[AUDIO_FFT_N];
+#else
 static uint32_t snapshot[2U * AUDIO_FFT_N];
+#endif
 static volatile uint8_t stream_active, stream_wraps;
 static volatile uint32_t stream_irq_tick;
+#ifndef MIC_RANGE_TEST
 _Static_assert(STREAM_WORDS <= DMA_WORDS, "stream ring exceeds rx");
+#endif
 _Static_assert((STREAM_WORDS & (STREAM_WORDS - 1U)) == 0U, "ring must be power of 2");
 
 volatile float detected_hz = 0.0f;
@@ -116,13 +129,24 @@ static int prepare_capture(void)
     if (kernel_hz == 0U) return 0;
     audio_sample_rate_hz = (float)kernel_hz /
                           (256.0f * (div == 0U ? 1.0f : 2.0f * (float)div));
+#ifdef MIC_RANGE_TEST
+    if (audio_sample_rate_hz < 45000.0f || audio_sample_rate_hz > 51000.0f)
+#else
     if (audio_sample_rate_hz < 15000.0f || audio_sample_rate_hz > 17000.0f)
+#endif
         return 0;
     return 1;
 }
 
 void Audio_MeasureOnce(void)
 {
+#ifdef MIC_RANGE_TEST
+    /* The sweep profile intentionally reserves only the streaming ring. */
+    detected_hz = audio_rms = 0.0f;
+    audio_sample_rate_hz = 0.0f;
+    audio_status = AUDIO_CONFIG_ERROR;
+    return;
+#else
     if (hsai_BlockA1.hdmarx != NULL &&
         hsai_BlockA1.hdmarx->Init.Mode == DMA_CIRCULAR) {
         Audio_StreamStop();
@@ -165,6 +189,7 @@ void Audio_MeasureOnce(void)
     detected_hz = hz;
     audio_rms = rms;
     audio_status = status; /* Publish final status after publishing results. */
+#endif
 }
 
 void Audio_StreamStop(void)
@@ -244,23 +269,42 @@ void Audio_StreamPoll(int analyze)
                       (STREAM_WORDS - 1U);
     uint32_t end = before & ~1U; /* Exclude any incomplete LEFT/RIGHT pair. */
     uint32_t first = (end + STREAM_WORDS - 2U * AUDIO_FFT_N) & (STREAM_WORDS - 1U);
+#ifdef MIC_RANGE_TEST
+    for (uint32_t i = 0; i < AUDIO_FFT_N; ++i) {
+        int32_t sample = Audio_Decode24(rx[(first + 2U * i) & (STREAM_WORDS - 1U)]);
+        snapshot[i] = (int16_t)(sample / 256);
+    }
+#else
     for (uint32_t i = 0; i < 2U * AUDIO_FFT_N; ++i)
         snapshot[i] = rx[(first + i) & (STREAM_WORDS - 1U)];
+#endif
     uint32_t after = (STREAM_WORDS - __HAL_DMA_GET_COUNTER(hsai_BlockA1.hdmarx)) &
                      (STREAM_WORDS - 1U);
     /* The ring has >128 ms of overwrite margin at nominal Fs. Reject a copy
      * interrupted too long, including multiple wraps that NDTR alone misses.
      * FFT works only on snapshot, so its duration does not affect this margin.
      */
-    if ((uint32_t)(HAL_GetTick() - now) >= 100U ||
+    /* At 48 kHz the overwrite margin is ~42 ms, so reject delays >=32 ms.
+     * This also catches copies delayed by a complete ~85 ms ring wrap. */
+#ifdef MIC_RANGE_TEST
+    const uint32_t copy_budget_ms = 32U;
+#else
+    const uint32_t copy_budget_ms = 100U;
+#endif
+    if ((uint32_t)(HAL_GetTick() - now) >= copy_budget_ms ||
         ((after - before) & (STREAM_WORDS - 1U)) >=
         STREAM_WORDS - 2U * AUDIO_FFT_N - (before & 1U)) {
         stream_fail(AUDIO_CAPTURE_ERROR);
         return;
     }
     float hz, rms;
+#ifdef MIC_RANGE_TEST
+    int status = Audio_AnalyzeMono16(snapshot, audio_sample_rate_hz,
+                                    audio_rms_min, &hz, &rms);
+#else
     int status = Audio_AnalyzeStereo(snapshot, audio_sample_rate_hz,
                                     audio_rms_min, &hz, &rms);
+#endif
     /* An IRQ may report a hardware error while the FFT runs. */
     if (rx_failed) { stream_fail(AUDIO_CAPTURE_ERROR); return; }
     detected_hz = hz;

@@ -4,3 +4,6 @@ mx.scratch
 
 # Local CubeMX/X-CUBE-AI generation marker
 /.ai/
+
+# Python analysis tool caches
+__pycache__/

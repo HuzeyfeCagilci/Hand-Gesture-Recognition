@@ -8,6 +8,7 @@
             "binaryDir": "${sourceDir}/build/${presetName}",
 		    "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
             "cacheVariables": {
+                "MIC_RANGE_TEST": "ON"
             }
         },
         {
@@ -23,6 +24,13 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release"
             }
+        },
+        {
+            "name": "MicRange",
+            "inherits": "Debug",
+            "cacheVariables": {
+                "MIC_RANGE_TEST": "ON"
+            }
         }
     ],
     "buildPresets": [
@@ -33,6 +41,10 @@
         {
             "name": "Release",
             "configurePreset": "Release"
+        },
+        {
+            "name": "MicRange",
+            "configurePreset": "MicRange"
         }
     ]
 }
