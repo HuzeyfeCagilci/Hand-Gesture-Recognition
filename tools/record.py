@@ -1,4 +1,4 @@
-"""WatchHand veya MicRecord akışından sesi belleğe al ve göster."""
+"""STM32 sesini belleğe al ve mikrofon kanallarını ayrı göster."""
 import argparse
 import math
 import time
@@ -9,7 +9,10 @@ SECONDS = 10
 HEADER = b"PCM48K16\n"
 FMCW_HEADER = b"FMCW4816\n"
 FILTERED_HEADER = b"FMCW15BP\n"
+STEREO_HEADERS = (b"ST48K16L\n", b"ST48FMCW\n")
 PROFILES = {
+    STEREO_HEADERS[0]: "Stereo · sol ve sağ · hoparlör kapalı",
+    STEREO_HEADERS[1]: "Stereo · sol ve sağ · 15–18 kHz FMCW",
     HEADER: "MicRecord · hoparlör kapalı",
     FMCW_HEADER: "WatchHand · ham FMCW",
     FILTERED_HEADER: "WatchHand · 15–18 kHz Butterworth (STM32)",
@@ -30,8 +33,8 @@ def _sample_count(seconds):
 
 
 def receive(port, seconds=SECONDS, *, filter_audio=None):
-    """None ile paketi olduğu gibi al. True filtreli, False ham ses ister."""
-    target = 2 * _sample_count(seconds)  # 16 bit mono
+    """Stereo için (örnek, 2) int16 dizisi, eski mono profiller için PCM baytları."""
+    samples = _sample_count(seconds)
 
     data = bytearray()
     audio = bytearray()
@@ -43,7 +46,7 @@ def receive(port, seconds=SECONDS, *, filter_audio=None):
             if active_header is None and csv_seen:
                 raise ProfileError("3 saniye içinde geçerli ses paketi alınamadı. "
                                    "Seri akışta 18 kHz testine ait CSV verisi görüldü. "
-                                   "FMCW ve kayıt için build/WatchHand/stm_1.elf, "
+                                   "Stereo için build/Debug/stm_1.elf, mono FMCW için build/WatchHand/stm_1.elf, "
                                    "sessiz kayıt için build/MicRecord/stm_1.elf dosyasını kontrol et.")
             if not audio and not data:
                 raise TimeoutError("Seri port açıldı ama 3 saniye boyunca hiç veri gelmedi.")
@@ -51,7 +54,7 @@ def receive(port, seconds=SECONDS, *, filter_audio=None):
 
         data.extend(port.read(4096))
         if active_header is None and (TENSOR_HEADER in data or LEGACY_HEADER in data):
-            raise ProfileError("Kart EchoTensor gönderiyor. record.capture_tensor(PORT) kullan.")
+            raise ProfileError("Kart EchoTensor gönderiyor. İki mikrofon için build/Debug/stm_1.elf yükle.")
         # Eski CSV satırları veya PCM içindeki benzer baytlar geçerli paketi engellemesin.
         if active_header is None and not csv_seen:
             csv_seen = b"range_step,target_hz," in data or b"24,18000," in data
@@ -72,8 +75,12 @@ def receive(port, seconds=SECONDS, *, filter_audio=None):
                 continue
 
         header = bytes(data[:len(HEADER)])
-        pcm = data[len(HEADER):PACKET_BYTES - 4]
-        checksum = int.from_bytes(data[PACKET_BYTES - 4:PACKET_BYTES], "little")
+        channels = 2 if header in STEREO_HEADERS else 1
+        packet_bytes = len(header) + channels * PCM_BYTES + 4
+        if len(data) < packet_bytes:
+            continue
+        pcm = data[len(header):packet_bytes - 4]
+        checksum = int.from_bytes(data[packet_bytes - 4:packet_bytes], "little")
         if zlib.adler32(pcm) != checksum:
             del data[:len(HEADER)]
             if audio:
@@ -81,7 +88,7 @@ def receive(port, seconds=SECONDS, *, filter_audio=None):
                 audio.clear()
             continue
 
-        del data[:PACKET_BYTES]
+        del data[:packet_bytes]
         if active_header != header:
             if audio:
                 raise OSError("Kayıt sırasında kart profili değişti. Kaydı tekrarla.")
@@ -90,12 +97,19 @@ def receive(port, seconds=SECONDS, *, filter_audio=None):
             active_header = header
             print(PROFILES[header])
         # Son paketi de doğruladıktan sonra yalnızca istediğimiz örnekleri al.
+        target = samples * channels * 2
         audio.extend(pcm[:target - len(audio)])
         last_packet = time.monotonic()
-        elapsed = len(audio) / (2 * RATE)
+        elapsed = len(audio) / (2 * channels * RATE)
         print(f"\rKayıt  {elapsed:g} / {seconds:g} s", end="", flush=True)
         if len(audio) == target:
             print()
+            if channels == 2:
+                import numpy as np
+                stereo = np.frombuffer(audio, dtype="<i2").reshape(-1, 2)
+                if filter_audio:
+                    return np.column_stack([butterworth(ch) for ch in stereo.T])
+                return stereo
             if filter_audio and active_header != FILTERED_HEADER:
                 import numpy as np
                 print("15–18 kHz Butterworth (Python)")
@@ -132,7 +146,7 @@ def tensor_windows(port, timeout=6):
                     default=-1)
         if start < 0:
             if any(h in data for h in PROFILES) or b"24,18000," in data:
-                raise ProfileError("Model girdisi için Debug, Release veya EchoTensor profilini karta yükle.")
+                raise ProfileError("Model girdisi için EchoTensor profilini karta yükle.")
             del data[:1 - header]
             need = size - len(data)
         else:
@@ -286,13 +300,21 @@ def plot_audio(pcm, *, time_range=None, frequency_range=(0, 24)):
 
 
 def plot_recordings(recordings, *, time_range=None, frequency_range=(0, 24)):
-    """Adlandırılmış 16 bit mono kayıtları ortak zaman, genlik ve renk ölçeğinde çiz."""
+    """Adlandırılmış 16 bit kayıtları ortak zaman, genlik ve renk ölçeğinde çiz."""
     import matplotlib.pyplot as plt
     import numpy as np
 
     if not recordings:
         raise ValueError("Önce en az bir kayıt al.")
-    signals = {name: np.frombuffer(pcm, dtype="<i2") for name, pcm in recordings.items()}
+    signals = {}
+    for name, pcm in recordings.items():
+        if isinstance(pcm, np.ndarray) and pcm.ndim == 2:
+            if pcm.shape[1] != 2:
+                raise ValueError("Stereo veri iki sütun içermeli.")
+            for i, label in enumerate(("Mikrofon 1 · Sol", "Mikrofon 2 · Sağ")):
+                signals[f"{name} · {label}" if name else label] = pcm[:, i]
+        else:
+            signals[name] = np.frombuffer(pcm, dtype="<i2")
     duration = max(len(x) for x in signals.values()) / RATE
     if time_range is None:
         time_range = (0, duration)
@@ -310,7 +332,7 @@ def plot_recordings(recordings, *, time_range=None, frequency_range=(0, 24)):
     else:
         fig, rows = plt.subplots(count, 2, num="MicRecord", sharex=True, sharey="col",
                                  figsize=(13, 3.2 * count), layout="constrained")
-    fig.canvas.manager.set_window_title("Mikrofon · 48 kHz · 16 bit mono")
+    fig.canvas.manager.set_window_title("Mikrofon · 48 kHz · 16 bit")
 
     # 42,7 ms'lik standart pencere, 12,5 ms'lik taramaları birbirine karıştırır.
     # Kısa görünümde yalnızca seçili bölgenin çevresini hesapla.
@@ -364,7 +386,7 @@ def butterworth(samples):
 
 
 def capture(port_name, seconds=SECONDS, *, filter_audio=None):
-    """Portu yalnızca kayıt süresince aç ve PCM verisini döndür."""
+    """Stereo int16 dizisi veya mono PCM baytlarını döndür."""
     import serial
 
     _sample_count(seconds)  # Geçersiz süre için seri portu açma.
@@ -376,14 +398,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", nargs="?", default="/dev/ttyACM0")
     parser.add_argument("--seconds", type=float, default=SECONDS, help="Kayıt süresi (s)")
-    parser.add_argument("--raw", action="store_true", help="Ham kayıt iste (FMCW için WatchHandRaw gerekir)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--raw", dest="filter_audio", action="store_false", help="Yalnızca ham ses kabul et")
+    mode.add_argument("--filter", dest="filter_audio", action="store_true", help="15–18 kHz filtresini uygula")
     parser.add_argument("--preview-fmcw", action="store_true", help="Kart olmadan FMCW referansını çiz")
+    parser.set_defaults(filter_audio=None)
     args = parser.parse_args()
     if args.preview_fmcw:
         plot_fmcw()
         return
     try:
-        pcm = capture(args.port, args.seconds, filter_audio=not args.raw)
+        pcm = capture(args.port, args.seconds, filter_audio=args.filter_audio)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     plot_audio(pcm)

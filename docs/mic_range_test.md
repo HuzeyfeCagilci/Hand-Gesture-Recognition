@@ -1,7 +1,7 @@
 # Mikrofonun frekans ölçüm aralığını deneme
 
 Sabit 18 kHz testi için **MicRange** profilini seç. **Debug** ve **Release**
-varsayılan olarak [FMCW yayını ve yankı tensörü üretimi](mic_record.md) yapar.
+varsayılan olarak [iki mikrofonla ham ses kaydı](mic_record.md) yapar.
 `MicRange` 18 kHz saf sinüs çalar ve
 mikrofonu 48 kHz örneklemeyle ölçer. Marşın kaynak dosyası saklanmıştır,
 ancak bu derlemelere bağlanmaz ve çalınmaz. Normal seri yayın ve FFT kaynakları

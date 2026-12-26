@@ -6,13 +6,14 @@
             "hidden": true,
             "generator": "Ninja",
             "binaryDir": "${sourceDir}/build/${presetName}",
-		    "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
+            "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
             "cacheVariables": {
                 "MIC_RANGE_TEST": "OFF",
                 "MIC_RECORD": "ON",
                 "WATCHHAND_FMCW": "ON",
-                "WATCHHAND_RAW": "OFF",
-                "ECHO_TENSOR": "ON"
+                "WATCHHAND_RAW": "ON",
+                "ECHO_TENSOR": "OFF",
+                "MIC_STEREO": "ON"
             }
         },
         {
@@ -34,12 +35,20 @@
             "inherits": "Debug",
             "cacheVariables": {
                 "WATCHHAND_FMCW": "OFF",
-                "ECHO_TENSOR": "OFF"
+                "ECHO_TENSOR": "OFF",
+                "MIC_STEREO": "OFF",
+                "WATCHHAND_RAW": "OFF"
             }
         },
         {
             "name": "EchoTensor",
-            "inherits": "Release"
+            "inherits": "Release",
+            "cacheVariables": {
+                "MIC_STEREO": "OFF",
+                "WATCHHAND_FMCW": "ON",
+                "ECHO_TENSOR": "ON",
+                "WATCHHAND_RAW": "OFF"
+            }
         },
         {
             "name": "WatchHandRaw",
@@ -51,7 +60,12 @@
         {
             "name": "WatchHand",
             "inherits": "Debug",
-            "cacheVariables": { "ECHO_TENSOR": "OFF" }
+            "cacheVariables": {
+                "ECHO_TENSOR": "OFF",
+                "MIC_STEREO": "OFF",
+                "WATCHHAND_FMCW": "ON",
+                "WATCHHAND_RAW": "OFF"
+            }
         },
         {
             "name": "MicRange",
@@ -60,7 +74,21 @@
                 "MIC_RANGE_TEST": "ON",
                 "MIC_RECORD": "OFF",
                 "WATCHHAND_FMCW": "OFF",
-                "ECHO_TENSOR": "OFF"
+                "ECHO_TENSOR": "OFF",
+                "MIC_STEREO": "OFF",
+                "WATCHHAND_RAW": "OFF"
+            }
+        },
+        {
+            "name": "StereoFMCW",
+            "inherits": "Debug"
+        },
+        {
+            "name": "StereoSilent",
+            "inherits": "Debug",
+            "cacheVariables": {
+                "WATCHHAND_FMCW": "OFF",
+                "WATCHHAND_RAW": "OFF"
             }
         }
     ],
@@ -92,6 +120,14 @@
         {
             "name": "WatchHand",
             "configurePreset": "WatchHand"
+        },
+        {
+            "name": "StereoFMCW",
+            "configurePreset": "StereoFMCW"
+        },
+        {
+            "name": "StereoSilent",
+            "configurePreset": "StereoSilent"
         }
     ]
 }

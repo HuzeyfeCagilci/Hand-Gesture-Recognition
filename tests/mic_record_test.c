@@ -31,7 +31,11 @@ HAL_StatusTypeDef HAL_SAI_Receive_DMA(SAI_HandleTypeDef *h, uint8_t *data,
 HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef *h, const uint8_t *data,
                                     uint16_t size, uint32_t timeout)
 {
+#ifdef MIC_STEREO
+    assert(h == &huart2 && timeout >= 10 && size <= 1920);
+#else
     assert(h == &huart2 && timeout && size <= 960);
+#endif
     if (fail_tx) return HAL_TIMEOUT;
     assert(fwrite(data, 1, size, stdout) == size);
     written += size;
@@ -43,7 +47,7 @@ static void fill_half(unsigned first)
     uint32_t *p = ring + (halves % 2) * 960;
     for (unsigned i = 0; i < 480; ++i) {
         p[2*i] = (((first + i) * 31U & 0xffffU) << 8) | 0xafU;
-        p[2*i+1] = 0x007fffff;
+        p[2*i+1] = (((0U - 17U * (first + i) - 101U) & 0xffffU) << 8) | 0x55U;
     }
     if (halves++ % 2) HAL_SAI_RxCpltCallback(&hsai_BlockA1);
     else HAL_SAI_RxHalfCpltCallback(&hsai_BlockA1);
@@ -57,6 +61,7 @@ int main(void)
         AudioSerial_Task();
         assert(written == 0);
     }
+#ifndef MIC_STEREO
     fill_half(2);
     AudioSerial_Task();
     assert(written == 9 + 960); /* First 10 ms already sent. */
@@ -69,10 +74,15 @@ int main(void)
     AudioSerial_Task();
     assert(audio_uart_failures == 1);
     fail_tx = 0;
+#endif
     for (unsigned i = 0; i < 20; ++i) {
         fill_half(480 * i);
         AudioSerial_Task();
         AudioSerial_Task(); /* No duplicate samples between interrupts. */
     }
+#ifdef MIC_STEREO
+    assert(written == 9 + 38400 + 4);
+#else
     assert(written == 2 * (9 + 960) + 9 + 19200 + 4);
+#endif
 }

@@ -45,7 +45,11 @@ HAL_StatusTypeDef HAL_SAI_Receive_DMA(SAI_HandleTypeDef *h, uint8_t *data, uint1
 HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef *h, const uint8_t *data,
                                    uint16_t count, uint32_t timeout)
 {
+#ifdef MIC_STEREO
+    assert(h == &huart2 && count <= 1920 && timeout == 15);
+#else
     assert(h == &huart2 && count <= 960 && timeout == 10);
+#endif
     assert(fwrite(data, 1, count, stdout) == count);
     sent += count;
     return HAL_OK;
@@ -77,6 +81,9 @@ int main(void)
 #ifdef ECHO_TENSOR
     const unsigned target = 2 * (9 + sizeof(EchoTensor) + 4);
     const unsigned halves = 160 + (2 * ECHO_FRAMES * 600) / ECHO_BLOCK;
+#elif defined(MIC_STEREO)
+    const unsigned target = 2 * (9 + 38400 + 4);
+    const unsigned halves = 49;
 #else
     const unsigned target = 2 * (9 + 19200 + 4);
     const unsigned halves = 49;
@@ -95,7 +102,11 @@ int main(void)
             }
 #endif
             p[2*j] = (uint32_t)(uint16_t)value << 8;
+#ifdef MIC_STEREO
+            p[2*j+1] = (uint32_t)(uint16_t)(-value) << 8;
+#else
             p[2*j+1] = 0;
+#endif
         }
         if (i % 2) HAL_SAI_RxCpltCallback(&hsai_BlockA1);
         else HAL_SAI_RxHalfCpltCallback(&hsai_BlockA1);

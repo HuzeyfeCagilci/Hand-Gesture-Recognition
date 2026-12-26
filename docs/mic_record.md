@@ -1,10 +1,24 @@
 # Mikrofon kayıtlarını karşılaştırma
 
-## WatchHand ile FMCW yayını
+## İki mikrofonla ham ses
 
-**Debug** ve **Release** varsayılan olarak 15–18 kHz FMCW yayını yapar ve
-[model girdisi](#echotensor-ile-model-girdisi) gönderir. Filtreli ses kaydı
-için aşağıdaki iki komutta da `Debug` yerine `WatchHand` seç.
+**Debug** ve **Release** iki INMP441 mikrofonundan eşzamanlı, filtresiz PCM gönderir.
+Hoparlör 15–18 kHz FMCW taramasını sürekli tekrarlar. Sessiz stereo kayıt için StereoSilent seç.
+SCK = PB10, WS = PB9, SD = PC3, 3,3 V ve GND ortaktır.
+L/R sol için GND, sağ için 3,3 V olmalıdır. [Stereo notebook](../tools/stereo.ipynb)
+iki kanalın dalga biçimlerini ve spektrogramlarını ayrı gösterir.
+
+```python
+ses = record.capture(PORT, seconds=3)
+sol, sag = ses.T
+record.plot_audio(ses)
+```
+
+Stereo paketinde 9 bayt başlık, 9.600 adet sol/sağ çifti ve 4 bayt Adler-32
+bulunur. Her örnek işaretli little-endian int16 değeridir. 200 ms’de 38.413
+bayt, 2 Mbaud 8N1 hattının yaklaşık %96’sını kullanır. Bir DMA yarısı için
+1.920 bayt aktarımı teorik olarak 9,6 ms sürer. Gerçek bağlantıda kesintisiz
+çalışma kart ve ST-Link ile doğrulanmalıdır.
 
 ```bash
 cmake --preset Debug
@@ -13,7 +27,9 @@ cmake --build --preset Debug
 
 | Karta yüklenen dosya | Hoparlör | USART2 |
 | --- | --- | --- |
-| `build/Debug/stm_1.elf`, Release veya EchoTensor ELF | 15–18 kHz FMCW | `ECHO0200` · 2 × 60 × 16 tensör |
+| StereoSilent | Kapalı | `ST48K16L` · ham stereo |
+| Debug, Release veya StereoFMCW | 15–18 kHz FMCW | `ST48FMCW` · ham stereo |
+| `build/EchoTensor/stm_1.elf` | 15–18 kHz FMCW | `ECHO0200` · 2 × 60 × 16 tensör |
 | `build/WatchHand/stm_1.elf` | 15–18 kHz FMCW | `FMCW15BP` · STM32 filtreli |
 | `build/WatchHandRaw/stm_1.elf` | 15–18 kHz FMCW | `FMCW4816` · ham ses |
 | `build/MicRecord/stm_1.elf` | Kapalı | `PCM48K16` başlıklı ses |
@@ -22,6 +38,8 @@ cmake --build --preset Debug
 Derlemek karttaki yazılımı değiştirmez. Python karttan CSV alırsa ham sesi
 geri oluşturamaz. Filtreli ses kaydı için `build/WatchHand/stm_1.elf` dosyasını yüklemek gerekir.
 Notebook'un ilk hücresini yeniden çalıştırarak güncel Python modülünü yükle.
+
+## WatchHand ile FMCW yayını
 
 MAX98357A bağlantıları LRC = PB12, BCLK = PB13 ve DIN = PB15.
 Kart çalıştığı sürece SAI2 dairesel DMA ile aynı 600 örneği iki kanalda tekrarlar.
@@ -63,7 +81,7 @@ numaralandırılır. Aynı ad ikinci kez kullanılırsa önceki veri korunur.
 
 ### STM32 üzerinde Butterworth filtresi
 
-Debug, Release, EchoTensor ve WatchHand profilleri 48 kHz mikrofon verisini 15–18 kHz
+EchoTensor ve WatchHand profilleri 48 kHz mikrofon verisini 15–18 kHz
 bandında süzer. Her 10 ms’de 480 örnek DMA tamponundan alınıp seri aktarımdan
 önce işlenir. Dört ikinci dereceden bölüm (float32, DF2T) 32 bayt durum
 saklar. Durum paketler arasında korunur. Başlangıçta ve DMA kaybında sıfırlanır.
@@ -75,13 +93,13 @@ ile üretilmiştir. Kart tek yönde çalışır. Kesimlerde yaklaşık 3 dB zay�
 ve frekansa bağlı faz kayması beklenir. Yankı analizinde referansın fazını
 buna göre değerlendirmek gerekir.
 
-Python `FMCW15BP` paketlerini doğrudan kullanır. Ham paketlerde varsayılan
-olarak önceki çift yönlü Python filtresi çalışır (sıfır faz, kesimlerde yaklaşık
+Python `FMCW15BP` paketlerini doğrudan kullanır. Ham paketlerde yalnızca `filtre=True` veya `--filter` ile
+ çift yönlü Python filtresi çalışır (sıfır faz, kesimlerde yaklaşık
 6 dB zayıflama). Ham FMCW için `cmake --preset WatchHandRaw` ve
 `cmake --build --preset WatchHandRaw` komutlarıyla derleyip ilgili ELF’yi
 yükle. Filtreli kartta `filtre=False` ve `--raw` açıklayıcı bir uyarı verir.
 
-Ham profilde aynı kaydı Python filtresiyle karşılaştırmak için
+WatchHandRaw mono profilinde aynı kaydı Python filtresiyle karşılaştırmak için
 
 ```python
 ham = kayit_al(3, "Ham", filtre=False)
@@ -159,8 +177,7 @@ cmake --preset EchoTensor
 cmake --build --preset EchoTensor
 ```
 
-Karta `build/Debug/stm_1.elf`, `build/Release/stm_1.elf` veya
-`build/EchoTensor/stm_1.elf` yükle. [Model girdisi notebook’u](../tools/echo_tensor.ipynb) ayrı çalışır.
+Karta `build/EchoTensor/stm_1.elf` yükle. [Model girdisi notebook’u](../tools/echo_tensor.ipynb) ayrı çalışır.
 İlk açılışta mikrofon ısınması, 16 taramanın medyan korelasyonu ile hizalama
 ve bir pencerenin dolması için yaklaşık 1,7–1,8 saniye gerekir. Kalibrasyonda
 her DMA çağrısında beş aday gecikme hesaplanır. Bu sırada düzeneği sabit tut.

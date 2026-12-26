@@ -1,4 +1,4 @@
-/* MicRecord and WatchHand: 48 kHz mono, 20 x 10 ms per packet. */
+/* MicRecord and WatchHand: 48 kHz PCM, 20 x 10 ms per packet. */
 #include "main.h"
 #include "audio_serial.h"
 #ifdef MIC_BANDPASS
@@ -12,6 +12,13 @@ extern SAI_HandleTypeDef hsai_BlockA2;
 #endif
 
 #define BLOCK_SAMPLES 480U
+#ifdef MIC_STEREO
+#define PCM_CHANNELS 2U
+#define TX_TIMEOUT_MS 15U
+#else
+#define PCM_CHANNELS 1U
+#define TX_TIMEOUT_MS 10U
+#endif
 #ifdef ECHO_TENSOR
 #include "echo_tensor.h"
 _Static_assert(BLOCK_SAMPLES == ECHO_BLOCK, "DMA size mismatch");
@@ -70,7 +77,7 @@ void AudioSerial_Start(void)
 
 static int send_bytes(const void *data, uint16_t size)
 {
-    if (HAL_UART_Transmit(&huart2, data, size, 10) == HAL_OK) return 1;
+    if (HAL_UART_Transmit(&huart2, data, size, TX_TIMEOUT_MS) == HAL_OK) return 1;
     ++audio_uart_failures;
     blocks = 0; /* Abandon this packet. Next block starts a fresh header. */
     return 0;
@@ -78,7 +85,11 @@ static int send_bytes(const void *data, uint16_t size)
 
 void AudioSerial_Task(void)
 {
-#ifdef ECHO_TENSOR
+#if defined(MIC_STEREO) && defined(WATCHHAND_FMCW)
+    static const char header[] = "ST48FMCW\n";
+#elif defined(MIC_STEREO)
+    static const char header[] = "ST48K16L\n";
+#elif defined(ECHO_TENSOR)
     _Static_assert(ECHO_FRAMES == 16, "200 ms requires 16 sweeps");
     static const char header[] = "ECHO0200\n";
 #elif defined(MIC_BANDPASS)
@@ -88,7 +99,7 @@ void AudioSerial_Task(void)
 #else
     static const char header[] = "PCM48K16\n";
 #endif
-    static int16_t pcm[BLOCK_SAMPLES];
+    static int16_t pcm[BLOCK_SAMPLES * PCM_CHANNELS];
     uint32_t ready = completed;
     if (ready == consumed) return;
 #ifdef WATCHHAND_FMCW
@@ -110,11 +121,15 @@ void AudioSerial_Task(void)
         return;
     }
 
-    /* Take the upper 16 bits of each right-aligned 24-bit LEFT sample.
+    /* Take the upper 16 bits of each right-aligned 24-bit sample.
      * STM32 sends the resulting two's-complement words little-endian. */
     const volatile uint32_t *half = rx[(ready - 1) & 1U];
-    for (unsigned i = 0; i < BLOCK_SAMPLES; ++i)
-        pcm[i] = (int16_t)(half[2 * i] >> 8);
+    for (unsigned i = 0; i < BLOCK_SAMPLES; ++i) {
+        pcm[PCM_CHANNELS * i] = (int16_t)(half[2 * i] >> 8);
+#ifdef MIC_STEREO
+        pcm[2 * i + 1] = (int16_t)(half[2 * i + 1] >> 8);
+#endif
+    }
     if (completed != ready) { /* DMA began overwriting this half. */
         MicBandpass_Reset();
 #ifdef ECHO_TENSOR
