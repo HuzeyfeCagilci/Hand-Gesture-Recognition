@@ -13,7 +13,7 @@ cmake --build --preset Debug
 
 | Karta yüklenen dosya | Hoparlör | USART2 |
 | --- | --- | --- |
-| `build/Debug/stm_1.elf`, Release veya EchoTensor ELF | 15–18 kHz FMCW | `ECHO2F32` · 2 × 60 × 160 tensör |
+| `build/Debug/stm_1.elf`, Release veya EchoTensor ELF | 15–18 kHz FMCW | `ECHO0200` · 2 × 60 × 16 tensör |
 | `build/WatchHand/stm_1.elf` | 15–18 kHz FMCW | `FMCW15BP` · STM32 filtreli |
 | `build/WatchHandRaw/stm_1.elf` | 15–18 kHz FMCW | `FMCW4816` · ham ses |
 | `build/MicRecord/stm_1.elf` | Kapalı | `PCM48K16` başlıklı ses |
@@ -162,19 +162,34 @@ cmake --build --preset EchoTensor
 Karta `build/Debug/stm_1.elf`, `build/Release/stm_1.elf` veya
 `build/EchoTensor/stm_1.elf` yükle. [Model girdisi notebook’u](../tools/echo_tensor.ipynb) ayrı çalışır.
 İlk açılışta mikrofon ısınması, 16 taramanın medyan korelasyonu ile hizalama
-ve bir pencerenin dolması için yaklaşık 3,6 saniye gerekir. Kalibrasyonda
+ve bir pencerenin dolması için yaklaşık 1,7–1,8 saniye gerekir. Kalibrasyonda
 her DMA çağrısında beş aday gecikme hesaplanır. Bu sırada düzeneği sabit tut.
 Saat kayması sürekli düzeltilmez. DMA kaybında kalibrasyon yeniden başlar.
 
-- `Echo_Process` 480 örnek alır. Dönüşü 159 olduğunda `Echo_Input()->input`
-  bir sonraki işleme çağrısına kadar tamamlanmış, bitişik float32[2][60][160]
+- `Echo_Process` 480 örnek alır. Dönüşü 15 olduğunda `Echo_Input()->input`
+  bir sonraki işleme çağrısına kadar tamamlanmış, bitişik float32[2][60][16]
   girdisidir. 0. kanal referans enerjisine bölünmüş işaretli korelasyondur.
   1. kanal güncel büyüklük eksi önceki büyüklüktür. İlk fark için de önceki
-  tarama tutulur. Pencereler örtüşmez ve 2 saniyede bir tamamlanır.
-- Her seri paket `ECHO2F32\n` başlığı, 76.800 bayt veri ve 4 bayt little-endian
+  tarama tutulur. Pencereler örtüşmez ve 200 ms’de bir tamamlanır.
+- Her seri paket `ECHO0200\n` başlığı, 7.680 bayt veri ve 4 bayt little-endian
   Adler-32 (yalnızca veri) içerir. UART 2.000.000 baud 8N1 kullanır.
-  UART'ta her taramada bir sütun gönderilir. Tel sırası [160, 2, 60] ve veri
-  türü little-endian float32'dir. Python doğrulamadan sonra [2, 60, 160] döndürür.
+  UART'ta her taramada bir sütun gönderilir. Tel sırası [16, 2, 60] ve veri
+  türü little-endian float32'dir. Python doğrulamadan sonra [2, 60, 16] döndürür.
 - `X = record.capture_tensor(PORT)[None, ...]` ile NCHW girdi alınır.
   Eğitimle belirlenen normalizasyon ve model çıkarımı bu aşamada yoktur.
   Cihazda çıkarım eklenirse süre ve bellek bütçesi yeniden ölçülmelidir.
+
+`X = record.capture_tensors(PORT, 5)` tek bağlantıda beş pencere alır.
+Şekli (5, 2, 60, 16) olur. Her pencereyi gelir gelmez işlemek için
+
+```python
+import serial
+with serial.Serial(PORT, 2_000_000, timeout=0.1) as port:
+    for pencere in record.tensor_windows(port):
+        print(pencere.shape)
+```
+
+Döngüyü durdurmak için hücreyi kes. Eski `ECHO2F32` paketleri (96 veya
+160 tarama) doğrulandıktan sonra bölünür. 200 ms gecikme için yeni yazılım
+gerekir. Sağlama toplamı tutmayan paketler atlanır. Sıra numarası olmadığı
+için eksiksiz zaman sürekliliği garanti edilmez.

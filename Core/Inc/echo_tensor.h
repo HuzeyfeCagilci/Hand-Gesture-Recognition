@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-enum { ECHO_LAGS = 60, ECHO_FRAMES = 160, ECHO_BLOCK = 480 };
+enum { ECHO_LAGS = 60, ECHO_FRAMES = 16, ECHO_BLOCK = 480 };
 typedef struct {
     float input[2][ECHO_LAGS][ECHO_FRAMES];
 } EchoTensor;

@@ -50,7 +50,7 @@ def receive(port, seconds=SECONDS, *, filter_audio=None):
             break
 
         data.extend(port.read(4096))
-        if active_header is None and TENSOR_HEADER in data:
+        if active_header is None and (TENSOR_HEADER in data or LEGACY_HEADER in data):
             raise ProfileError("Kart EchoTensor gönderiyor. record.capture_tensor(PORT) kullan.")
         # Eski CSV satırları veya PCM içindeki benzer baytlar geçerli paketi engellemesin.
         if active_header is None and not csv_seen:
@@ -105,69 +105,69 @@ def receive(port, seconds=SECONDS, *, filter_audio=None):
                        "Seri portu ve karttaki kayıt profilini kontrol et.")
 
 
-TENSOR_HEADER = b"ECHO2F32\n"
-TENSOR_SHAPE = (2, 60, 160)
+TENSOR_HEADER = b"ECHO0200\n"
+LEGACY_HEADER = b"ECHO2F32\n"
+TENSOR_SHAPE = (2, 60, 16)
 
 
 def tensor_windows(port, timeout=6):
-    """Ardışık pencereler üret. Eski 96 sütunluk paketlerin artan kısmını koru."""
+    """Her doğrulanmış paketten 200 ms (2 × 60 × 16) pencereler üret."""
     import numpy as np
 
     channels, lags, frames = TENSOR_SHAPE
     header = len(TENSOR_HEADER)
     stride = channels * lags * 4
     size = header + stride * frames + 4
-    legacy_size = header + stride * 96 + 4
     data = bytearray()
-    pending = bytearray()
-    legacy = False
+    deadline = time.monotonic() + timeout
+    received = errors = 0
+    warned = False
     while True:
-        deadline = time.monotonic() + timeout
-        received = errors = 0
-        while len(pending) < frames * stride:
-            if time.monotonic() >= deadline:
-                if not received:
-                    raise TimeoutError("Seri porttan hiç veri gelmedi. Kartı ve seçili portu kontrol et.")
-                raise TimeoutError(f"{received} bayt okundu, {errors} bozuk paket. "
-                                   "Geçerli pencere tamamlanamadı. Derleme profilini kontrol et.")
-            chunk = port.read(min(4096, size - len(data)))
-            received += len(chunk)
-            data.extend(chunk)
-            start = data.find(TENSOR_HEADER)
-            if start < 0:
-                if any(h in data for h in PROFILES) or b"24,18000," in data:
-                    raise ProfileError("Model girdisi için Debug, Release veya EchoTensor profilini karta yükle.")
-                if len(data) >= header:
-                    pending.clear()
-                    del data[:1 - header]
-                continue
-            if start:
-                pending.clear()
-                del data[:start]
-            # Önceki yazılım aynı başlığı kullanır. Sonraki başlığı ve sağlama
-            # toplamını birlikte denetle. Önceden okunan baytları kaybetme.
-            packet_size = size
-            if frames > 96 and data.startswith(TENSOR_HEADER, legacy_size):
-                packet_size = legacy_size
-            elif legacy and len(data) >= legacy_size:
-                packet_size = legacy_size
-            if len(data) < packet_size:
-                continue
-            payload = data[header:packet_size - 4]
-            if zlib.adler32(payload) != int.from_bytes(data[packet_size - 4:packet_size], "little"):
+        if time.monotonic() >= deadline:
+            if not received:
+                raise TimeoutError("Seri porttan hiç veri gelmedi. Kartı ve seçili portu kontrol et.")
+            raise TimeoutError(f"{received} bayt okundu, {errors} bozuk paket. "
+                               "Geçerli pencere tamamlanamadı. Derleme profilini kontrol et.")
+        start = min((data.index(h) for h in (TENSOR_HEADER, LEGACY_HEADER) if h in data),
+                    default=-1)
+        if start < 0:
+            if any(h in data for h in PROFILES) or b"24,18000," in data:
+                raise ProfileError("Model girdisi için Debug, Release veya EchoTensor profilini karta yükle.")
+            del data[:1 - header]
+            need = size - len(data)
+        else:
+            del data[:start]
+            # Eski iki boyut aynı başlığı kullanıyor. Önce kısa paketin
+            # sağlama toplamını dene. Bir sonraki paketten veri tüketme.
+            candidates = (96, 160) if data.startswith(LEGACY_HEADER) else (frames,)
+            for count in candidates:
+                end = header + count * stride
+                need = end + 4 - len(data)
+                if need > 0:
+                    break
+                payload = data[header:end]
+                if zlib.adler32(payload) != int.from_bytes(data[end:end + 4], "little"):
+                    continue
+                del data[:end + 4]
+                if count != frames and not warned:
+                    print(f"Eski yazılım {count} tarama gönderiyor. Python paketi 200 ms'ye "
+                          "bölüyor. Düşük gecikme için güncel ELF dosyasını yükle.")
+                    warned = True
+                values = np.frombuffer(payload, dtype="<f4").reshape(count, channels, lags)
+                for i in range(0, count, frames):
+                    yield values[i:i + frames].transpose(1, 2, 0).copy()
+                deadline = time.monotonic() + timeout
+                received = errors = 0
+                break
+            else:
                 errors += 1
-                pending.clear()
-                legacy = False
                 del data[:header]
                 continue
-            if packet_size == legacy_size and frames > 96 and not legacy:
-                print(f"Kart 96 tarama gönderiyor. Python {frames} taramalık pencereler oluşturuyor.")
-                legacy = True
-            pending.extend(payload)
-            del data[:packet_size]
-        values = np.frombuffer(pending[:frames * stride], dtype="<f4")
-        del pending[:frames * stride]
-        yield values.reshape(frames, channels, lags).transpose(1, 2, 0).copy()
+            if need <= 0:
+                continue
+        chunk = port.read(min(4096, need))
+        received += len(chunk)
+        data.extend(chunk)
 
 
 def receive_tensor(port, timeout=6):
@@ -175,11 +175,23 @@ def receive_tensor(port, timeout=6):
     return next(tensor_windows(port, timeout))
 
 
-def capture_tensor(port_name):
+def capture_tensors(port_name, count=1):
+    """Portu bir kez aç ve (pencere, kanal, gecikme, zaman) dizisi döndür."""
+    import numpy as np
     import serial
 
+    if not isinstance(count, int) or count < 1:
+        raise ValueError("Pencere sayısı pozitif bir tam sayı olmalı.")
+    result = np.empty((count, *TENSOR_SHAPE), dtype=np.float32)
     with serial.Serial(port_name, 2_000_000, timeout=0.1) as port:
-        return receive_tensor(port)
+        windows = tensor_windows(port)
+        for i in range(count):
+            result[i] = next(windows)
+    return result
+
+
+def capture_tensor(port_name):
+    return capture_tensors(port_name)[0]
 
 
 def fmcw_reference():

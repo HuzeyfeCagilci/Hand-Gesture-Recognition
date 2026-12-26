@@ -79,7 +79,8 @@ static int send_bytes(const void *data, uint16_t size)
 void AudioSerial_Task(void)
 {
 #ifdef ECHO_TENSOR
-    static const char header[] = "ECHO2F32\n";
+    _Static_assert(ECHO_FRAMES == 16, "200 ms requires 16 sweeps");
+    static const char header[] = "ECHO0200\n";
 #elif defined(MIC_BANDPASS)
     static const char header[] = "FMCW15BP\n";
 #elif defined(WATCHHAND_FMCW)
