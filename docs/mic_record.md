@@ -10,6 +10,8 @@ iki kanalın dalga biçimlerini ve spektrogramlarını ayrı gösterir.
 
 ```python
 ses = record.capture(PORT, seconds=3)
+dosya = record.save_wav(ses)
+ses = record.load_wav(dosya)
 sol, sag = ses.T
 record.plot_audio(ses)
 ```
@@ -77,7 +79,7 @@ karsilastir("Ortam", "Hareket")
 
 `kayit_al()` varsayılan olarak 10 saniye alır. Ad verilmezse otomatik
 numaralandırılır. Aynı ad ikinci kez kullanılırsa önceki veri korunur.
-`kayitlar["Ortam"]` işaretli 16 bit NumPy dizisidir. Kayıtlar bellekte kalır.
+`kayitlar["Ortam"]` işaretli 16 bit NumPy dizisidir. Kayıtlar bellekte ve varsayılan olarak WAV dosyasında tutulur.
 
 ### STM32 üzerinde Butterworth filtresi
 
@@ -119,6 +121,25 @@ pencere birkaç taramayı birlikte gösterir.
 İşin bittiğinde çekirdeği kapat. Grafiğin notebook dosyasına eklenmesini
 istemiyorsan kaydetmeden önce tüm çıktıları temizle.
 
+## Bekleme ve kayıtları açma
+
+Python, ses kaydı komutundan sonra 1 saniye bekler, seri portun giriş
+tamponunu temizler ve ilk tam paketten itibaren seçilen süreyi toplar.
+200 ms paket hizalaması ek gecikme yaratabilir. Hoparlör yayını sürer.
+
+Stereo ve karşılaştırma notebook’ları WAV dosyalarını proje kökündeki
+`recordings/` klasörüne tarih ve saat içeren adlarla kaydeder. Kapatmak
+için `kaydet=False` seç. Önceki kayıtlara kart olmadan erişmek için kurulum
+hücrelerini ve “Kayıtlı WAV dosyasını aç” bölümünü çalıştır.
+`record.capture()` tek başına yalnızca veriyi döndürür.
+
+```python
+dosyalar = record.list_wavs()
+if dosyalar:
+    ses = record.load_wav(dosyalar[0])
+    record.plot_audio(ses)
+```
+
 ## Terminal
 
 Seri terminali kapat ve proje kökünde çalıştır.
@@ -132,8 +153,8 @@ Ham veriyi görmek için `--raw` ekle. Kart olmadan referansı incelemek için a
 Varsayılan port `/dev/ttyACM0`. Farklı bir port için komutun sonuna örneğin
 `/dev/ttyACM1` ekle. Süreyi seçmek için `--seconds 2.5` ekle. Varsayılan süre
 10 saniyedir. Betik 200 ms'lik paketleri toplar, seri portu kapatır ve
-iki grafiği açar. Ses yalnızca bellekte tutulur. Pencere kapandığında program
-sonlanır. WAV veya grafik dosyası oluşturulmaz.
+WAV dosyasını yazıp grafikleri açar. `--no-save` ile kaydetmeyi kapatabilirsin.
+Mevcut dosyayı okumak için `--load recordings/dosya.wav` kullan.
 
 - Üstteki dalga biçimi genliği tam ölçeğe göre gösterir.
 - Alttaki spektrogramda yatay eksen zaman, dikey eksen frekanstır.

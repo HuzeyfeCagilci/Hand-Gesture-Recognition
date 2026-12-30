@@ -9,3 +9,5 @@ mx.scratch
 __pycache__/
 
 tmp
+# Local microphone recordings
+/recordings/

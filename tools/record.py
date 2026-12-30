@@ -1,9 +1,13 @@
 """STM32 sesini belleğe al ve mikrofon kanallarını ayrı göster."""
 import argparse
+from datetime import datetime
+from pathlib import Path
+import wave
 import math
 import time
 import zlib
 
+RECORDINGS = Path(__file__).resolve().parents[1] / "recordings"
 RATE = 48_000
 SECONDS = 10
 HEADER = b"PCM48K16\n"
@@ -385,18 +389,66 @@ def butterworth(samples):
     return np.clip(np.rint(filtered), -32768, 32767).astype("<i2")
 
 
+def list_wavs():
+    """Proje kayıtlarını en yeni dosyadan başlayarak sırala."""
+    return sorted(RECORDINGS.glob("*.wav"), key=lambda p: p.stat().st_mtime_ns, reverse=True)
+
+
+def save_wav(samples):
+    """Yeni bir 48 kHz, 16 bit PCM WAV oluştur ve yolunu döndür."""
+    import numpy as np
+
+    if isinstance(samples, (bytes, bytearray)):
+        samples = np.frombuffer(samples, dtype="<i2")
+    x = np.asarray(samples)
+    if x.ndim == 1:
+        x = x[:, None]
+    if x.ndim != 2 or x.shape[1] not in (1, 2) or not x.size or x.dtype != np.int16:
+        raise ValueError("Boş olmayan mono veya stereo int16 kayıt gerekli.")
+    RECORDINGS.mkdir(parents=True, exist_ok=True)
+    path = RECORDINGS / datetime.now().strftime("kayit_%Y%m%d_%H%M%S_%f.wav")
+    with path.open("xb") as output, wave.open(output, "wb") as wav:
+        wav.setnchannels(x.shape[1])
+        wav.setsampwidth(2)
+        wav.setframerate(RATE)
+        wav.writeframes(x.astype("<i2", copy=False).tobytes())
+    print(f"Kaydedildi: {path}")
+    return path
+
+
+def load_wav(path):
+    """Ses kartı veya seri bağlantı gerektirmeden mono/stereo WAV oku."""
+    import numpy as np
+
+    with wave.open(str(path), "rb") as wav:
+        channels = wav.getnchannels()
+        if channels not in (1, 2) or wav.getframerate() != RATE or wav.getsampwidth() != 2:
+            raise ValueError("48 kHz, 16 bit PCM mono veya stereo WAV gerekli.")
+        frames = wav.getnframes()
+        raw = wav.readframes(frames)
+    if not frames or len(raw) != frames * channels * 2:
+        raise ValueError("WAV boş veya eksik.")
+    x = np.frombuffer(raw, dtype="<i2").copy()
+    return x.reshape(-1, 2) if channels == 2 else x
+
+
 def capture(port_name, seconds=SECONDS, *, filter_audio=None):
     """Stereo int16 dizisi veya mono PCM baytlarını döndür."""
     import serial
 
     _sample_count(seconds)  # Geçersiz süre için seri portu açma.
+    print("Kayıt 1 saniye sonra başlayacak.", flush=True)
+    time.sleep(1)
     with serial.Serial(port_name, 2_000_000, timeout=0.1) as port:
+        port.reset_input_buffer()
         return receive(port, seconds, filter_audio=filter_audio)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", nargs="?", default="/dev/ttyACM0")
+    parser.add_argument("--load", type=Path, help="Seri portu açmadan kayıtlı WAV dosyasını göster")
+    parser.add_argument("--no-save", action="store_true", help="Yalnızca bellekte tut")
     parser.add_argument("--seconds", type=float, default=SECONDS, help="Kayıt süresi (s)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--raw", dest="filter_audio", action="store_false", help="Yalnızca ham ses kabul et")
@@ -408,8 +460,13 @@ def main():
         plot_fmcw()
         return
     try:
-        pcm = capture(args.port, args.seconds, filter_audio=args.filter_audio)
-    except (OSError, ValueError) as error:
+        if args.load:
+            pcm = load_wav(args.load)
+        else:
+            pcm = capture(args.port, args.seconds, filter_audio=args.filter_audio)
+            if not args.no_save:
+                save_wav(pcm)
+    except (OSError, ValueError, wave.Error, EOFError) as error:
         parser.exit(1, f"{error}\n")
     plot_audio(pcm)
 

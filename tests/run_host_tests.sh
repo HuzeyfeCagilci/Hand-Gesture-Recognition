@@ -54,3 +54,4 @@ ASAN_OPTIONS=detect_leaks=0 build/host-tests/stereo_record_test | "$python_ref" 
 "${CC:-gcc}" "${flags[@]}" -DMIC_RECORD -DMIC_STEREO -DWATCHHAND_FMCW \
     Core/Src/mic_record.c tests/watchhand_test.c -lm -o build/host-tests/stereo_fmcw_test
 ASAN_OPTIONS=detect_leaks=0 build/host-tests/stereo_fmcw_test | "$python_ref" tests/stereo_record_test.py --fmcw
+"$python_ref" tests/wav_test.py
