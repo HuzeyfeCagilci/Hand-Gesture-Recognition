@@ -394,7 +394,15 @@ def list_wavs():
     return sorted(RECORDINGS.glob("*.wav"), key=lambda p: p.stat().st_mtime_ns, reverse=True)
 
 
-def save_wav(samples):
+def class_label(label):
+    """Sınıfı dosya adı için hazırla. Boş değer etiketsiz kayıt demektir."""
+    name = "_".join(label.split())
+    if any(not (c.isalnum() or c in "_-") for c in name) or len(name.encode()) > 200:
+        raise ValueError("Sınıf için harf, rakam, boşluk, - veya _ kullan (en fazla 200 bayt).")
+    return name
+
+
+def save_wav(samples, *, label=""):
     """Yeni bir 48 kHz, 16 bit PCM WAV oluştur ve yolunu döndür."""
     import numpy as np
 
@@ -406,7 +414,8 @@ def save_wav(samples):
     if x.ndim != 2 or x.shape[1] not in (1, 2) or not x.size or x.dtype != np.int16:
         raise ValueError("Boş olmayan mono veya stereo int16 kayıt gerekli.")
     RECORDINGS.mkdir(parents=True, exist_ok=True)
-    path = RECORDINGS / datetime.now().strftime("kayit_%Y%m%d_%H%M%S_%f.wav")
+    prefix = class_label(label) or "kayit"
+    path = RECORDINGS / f"{prefix}_{datetime.now():%Y%m%d_%H%M%S_%f}.wav"
     with path.open("xb") as output, wave.open(output, "wb") as wav:
         wav.setnchannels(x.shape[1])
         wav.setsampwidth(2)

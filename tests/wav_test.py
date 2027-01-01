@@ -46,4 +46,10 @@ with tempfile.TemporaryDirectory() as directory, \
         saved = record.save_wav(mono)
         np.testing.assert_array_equal(record.load_wav(saved), samples[:, 0])
     assert len(record.list_wavs()) == 3
+    assert path.name.startswith("kayit_")
+    labeled = record.save_wav(samples, label="  açık   el  ")
+    assert labeled.name.startswith("açık_el_")
+    np.testing.assert_array_equal(record.load_wav(labeled), samples)
+    with np.testing.assert_raises(ValueError):
+        record.save_wav(samples, label="../test")
 print("PASS 1 s delay, buffer reset, stereo/mono WAV and offline reload")
